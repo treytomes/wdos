@@ -56,7 +56,7 @@ await check('master volume preflights0..16, applies before clamp to all voices, 
   const backend=new RecordingAudioBackend(),p=new AudioProvider(()=>backend),fd=p.open('/default',3),reader=p.open('/default',1);
   const get=()=>{const b=audioPacket(16);assert.equal(p.control(reader,C.masterGain,b),16);return new DataView(b.buffer).getFloat64(8,true);};
   const set=(/** @type {number} */gain)=>{const b=audioPacket(16);new DataView(b.buffer).setFloat64(8,gain,true);return p.control(fd,C.setMasterGain,b);};
-  assert.equal(get(),1);assert.equal(set(4),16);assert.equal(get(),4);
+  assert.equal(get(),2);assert.equal(set(4),16);assert.equal(get(),4);
   assert.equal(backend.voices.size,0);
   const g=upload(p,fd);start(p,fd,g,0.1);assert.ok(Math.abs(backend.mix(0)-4*32767/32768*0.1)<1e-6);
   assert.equal(set(0),16);assert.equal(backend.mix(0),0);assert.equal(p.active(),1);
@@ -117,11 +117,28 @@ await check('page master volume works before activation, updates the existing mi
   voice.stop();backend.close();
   const next=backend.start(clip,0.1,()=>{});assert.equal(gains[2]?.gain.value,0.25);
   next.stop();backend.close();
+  const fresh=page.backend(),freshVoice=fresh.start(clip,0.1,()=>{});
+  assert.equal(gains[4]?.gain.value,0.25,'fresh Host defaults to double unity before clamp');
+  assert.equal(gains[5]?.gain.value,0.1,'per-voice gain is unchanged');
+  freshVoice.stop();fresh.close();
+});
+await check('default master volume doubles finite and streamed samples without changing their voice gain',()=>{
+  const backend=new RecordingAudioBackend(),p=new AudioProvider(()=>backend),fd=p.open('/default',3),g=upload(p,fd);
+  assert.equal(p.masterGain,2);assert.equal(backend.masterGain,2);
+  const voice=start(p,fd,g,0.1).id,boosted=backend.mix(0);
+  assert.ok(Math.abs(boosted-2*32767/32768*0.1)<1e-6);
+  const unity=audioPacket(16);new DataView(unity.buffer).setFloat64(8,1,true);
+  assert.equal(p.control(fd,C.setMasterGain,unity),16);assert.equal(backend.mix(0)*2,boosted);
+  assert.equal([...backend.voices][0]?.gain,0.1);voicePacket(p,fd,voice,C.stop,16);p.dispose();
+  const streamed=new RecordingAudioBackend(),stream=streamed.stream(8000,1920,0.1,()=>{});
+  assert.equal(stream.write(new Uint8Array([0,64,0,64])),true);stream.start();
+  assert.equal(streamed.mix(0),0.1,'half-scale PCM at0.1 voice gain and2 master gain');
+  streamed.setMasterGain(1);assert.equal(streamed.mix(0),0.05);stream.stop();streamed.close();
 });
 for(const compiled of [false,true])await check(`${compiled?'compiled':'reference'} master volume is Lisp-configurable, quiet and replay-safe`,async()=>{
   const backend=new RecordingAudioBackend();
   const output=await typeLines([
-    '(unless (= (audio-master-volume) 1) (error "initial master volume"))',
+    '(unless (= (audio-master-volume) 2) (error "initial master volume"))',
     '42','(set-audio-master-volume! 4)','(list _ (audio-master-volume))',
     '(begin (set-audio-master-volume! 2) (wait-frame))',
     '(unless (= (audio-master-volume) 2) (error "master volume"))',
@@ -136,7 +153,7 @@ for(const compiled of [false,true])await check(`${compiled?'compiled':'reference
   const backend=new RecordingAudioBackend();
   const output=await typeLines([
     '(load "/home/master-volume.lisp")',
-    '(unless (= (audio-master-volume) 1) (error "example load changed gain"))',
+    '(unless (= (audio-master-volume) 2) (error "example load changed gain"))',
     '(run-file "/home/master-volume.lisp")',
     '(unless (= (audio-master-volume) 4) (error "example run gain"))',
     '(display "MASTER_EXAMPLE_OK")',
@@ -269,7 +286,7 @@ await check('ideal sum clamp, gain zero occupancy, ordered stop/gain and bounded
   const packet=audioPacket(24),v=new DataView(packet.buffer);
   v.setUint32(8,fd,true);v.setUint32(12,a,true);v.setFloat64(16,0,true);
   assert.equal(p.control(fd,C.setGain,packet),0);assert.equal(p.active(),2);
-  assert.equal(backend.mix(0),32767/32768);
+  assert.equal(backend.mix(0),1,'remaining unity voice still clips under the default2x master');
   assert.equal(voicePacket(p,fd,b,C.stop,16).status,0);
   assert.equal(backend.mix(0),0);
   backend.advance(1);
@@ -396,7 +413,7 @@ await check('long-form native adapter construction/order/buffer sharing/clamp/ba
   assert.equal(nodes.filter(n=>n.kind==='gain').length,9);
   const clamp=nodes.find(n=>n.kind==='clamp');
   const mixer=nodes.find(n=>n.kind==='gain');
-  assert.equal(mixer.gain.value,1/8);
+  assert.equal(mixer.gain.value,2/8);
   for(let i=0;i<=1000;i++) {
     const sum=-8+i*16/1000,x=(sum/8+1)*32768,at=Math.min(65535,Math.floor(x)),fraction=x-at;
     const output=clamp.curve[at]*(1-fraction)+clamp.curve[at+1]*fraction;

@@ -1,5 +1,17 @@
 # What wdos has built
 
+## Default sound master gain doubled — 2026-12-20
+
+The shared sound default is now2 rather than1, for finite clips and PCM streams
+in fresh Hosts, including Tauri/browser app mixers. Explicit per-Host settings
+still override it; recipe/voice gains, activation, queues and timing are unchanged.
+Gain2 doubles unclipped sample amplitude (about+6dB), not perceived loudness, and
+can clip at the unchanged output clamp. Unity remains explicitly selectable with
+`(set-audio-master-volume! 1)`; fresh Host/reboot/accepted restore defaults to2.
+Recording/native-mixer fixtures verify default gain and unchanged voice gain;
+audio93/stream20 and documentation-parity5 checks passed, along with typecheck
+and the compiler rebuild. No physical listening or personal Tauri launch is implied.
+
 ## VM integer zoom and fullscreen — 2026-12-20
 
 The toolbar's display-demos link is replaced by fullscreen, immediately preceded
@@ -16,13 +28,14 @@ checks for reload/native success/refusal/storage failure/close behavior.
 
 Pointer positions/pixel wheel deltas divide once by zoom; cell hit testing stays
 logical and native candidate carets multiply once, with canvas origin and no DPR.
-Trusted editable REPL blocks preserve data/caret/history and pending readers
-through resize; ordinary line editors keep their existing cancellation contract.
+Nonempty trusted REPL blocks preserve data/caret/history and pending readers
+through resize; empty readers reacquire their size-dependent prompt prefix.
+Ordinary line editors keep their existing cancellation contract.
 Fullscreen targets the whole browser document including toolbar, or the actual
 Tauri window with a main-window-only setter permission. Actual state drives the
 button; clicks serialize and refusals notify without commands/reboot/interruption.
 
-Validation: view-controls13 (including persistence), display35 (one existing skip), pointer23,
+Validation: view-controls14 (including persistence and prefix reflow), display35 (one existing skip), pointer23,
 REPL-clipboard15, text11, layers31, compositing7, console45,
 console-ui40, page-size7, input-integration7 and PWA31 passed. Focused compiled
 kernel last-result2, debugger scratch1 and Host+C2 checks passed; typecheck,
@@ -122,11 +135,11 @@ Abort. The full graphics158 and console-view23 checks pass. The guarded viewer
 example loads quietly and uses the same `view` entry.
 
 `audio-master-volume` and `set-audio-master-volume!` configure finite0..16 digital
-gain per Host, unity default, zero mute; boost may clip. The existing pre-scale
+gain per Host, originally unity default (now2, see above), zero mute; boost may clip. The existing pre-scale
 becomes master/8 before the unchanged WaveShaper clamp. Original PCM/recipe and
 per-voice gains, native curve/media budgets, completion and lifecycle remain.
 No context/voice activation occurs on configuration. Current and future voices
-change together; mixer disposal retains gain, fresh Host/restore/reboot resets1.
+change together; mixer disposal retains gain, fresh Host/restore/reboot now resets2.
 Sound-local controls31/32 use existing27 with f64 replies; no type/ABI change.
 The getter never creates a writer on reader exhaustion, and setter acquisition
 failure does not open another owner for diagnostics. Mounted init may call it;

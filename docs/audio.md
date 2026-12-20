@@ -41,7 +41,7 @@ not universal WebKit/Tauri certification.
 ### Master volume extension
 
 `audio-master-volume` queries the per-Host digital gain; `set-audio-master-volume!`
-sets finite0..16, default1, before the existing hard clamp. New sound-local
+sets finite0..16, default2 (twice unity), before the existing hard clamp. New sound-local
 controls31/32 use version1 sixteen-byte packets with float64 gain at8. Getter
 requires read authority and never opens a new writer as a capacity fallback;
 it can reuse an already-owned duplex descriptor. Setter requires write authority
@@ -50,11 +50,12 @@ opening a second owner. Other device namespaces with the same numbers are unchan
 
 Page backends keep the gain in their Host mixer closure, setting the existing
 pre-scale to master/8; the unchanged WaveShaper maps by8 and clamps to[-1,1].
-Thus attenuation happens before saturation, boost may clip, and unity behavior,
-curve/media budgets and per-voice gains are unchanged. No new nodes, activation,
+Thus attenuation happens before saturation, the default doubles unclipped sample
+amplitude and boost may clip. Unity gain1 remains available; curve/media budgets
+and per-voice gains are unchanged. No new nodes, activation,
 sources, voice restart or completion timing changes occur on configuration.
 Mixer disposal between clips retains gain; a fresh Host/reboot/accepted restore
-starts at1. Unsupported backends refuse; readiness is still independent of gain.
+starts at2. Unsupported backends refuse; readiness is still independent of gain.
 Mounted `init.lisp` may explicitly configure it without an added JSON setting.
 
 ### H2 local encoding with the master extension

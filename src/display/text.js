@@ -824,8 +824,9 @@ export class TextDisplay extends Display {
    * hides cells instead of discarding them, and a later wider page shows them
    * again.
    *
-   * A trusted REPL block reflows its bounded viewport without completing its
-   * reader. Ordinary line editors retain their existing resize cancellation.
+   * A nonempty trusted REPL block reflows without completing its reader. Empty
+   * prompts reacquire their size-dependent prefix; ordinary line editors retain
+   * their existing resize cancellation.
    *
    * @param {import('./page.js').PageLike} page the page to fit
    * @returns {void}
@@ -852,7 +853,7 @@ export class TextDisplay extends Display {
     }
 
     // Only trusted REPL blocks opt into a reflowing viewport.
-    const input = this._input?.clipboard ? this._input : null;
+    const input = this._input?.clipboard && this._input.text.length > 0 ? this._input : null;
     if (input) {
       // A trusted REPL block has its own bounded viewport: preserve its data,
       // cursor/history and native proxy across zoom/fullscreen, not a null reply
@@ -871,7 +872,7 @@ export class TextDisplay extends Display {
     this._row = Math.max(this.consoleReservedTop, Math.min(this._row, rows - 1));
     if(!this.dataOnly)this.consoleInput.resize(cols, rows, page.width, page.height);
     if (input) {
-      input.originColumn = 0;
+      input.originColumn = Math.min(input.originColumn, cols - 1);
       input.originRow = Math.max(this.consoleReservedTop, Math.min(input.originRow, rows - 1));
       input.capacity = Math.max(1, (rows - this.consoleReservedTop) * cols);
       input.drawn = 0; input.view = 0;

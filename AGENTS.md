@@ -93,8 +93,9 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
   relays out installed/hidden reserves together. Above1x backing DPR is1 and
   CSS enlargement is integer/pixelated; residual edges stay black. Pointer
   positions/pixel wheel deltas divide by `ConsoleInput.presentationScale`;
-  native caret offsets/heights multiply once, never DPR. Trusted REPL blocks
-  reflow without completing their pending reader; ordinary line resize behavior
+  native caret offsets/heights multiply once, never DPR. Nonempty trusted REPL
+  blocks reflow without completing their reader; empty prompts reacquire their
+  size-dependent prefix and ordinary line resize behavior
   is unchanged. `view-controls.js` targets the whole browser document or actual
   Tauri window and follows real state/refusals. `wdos.view.zoom`/`fullscreen`
   localStorage preferences restore integer zoom/native fullscreen at startup;
@@ -146,11 +147,11 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 - **Audio master volume is per Host, before the unchanged output clamp.**
   `audio-master-volume` / `set-audio-master-volume!` are boot APIs, finite0..16,
-  unity default, zero mute, boost can clip. Sound-local controls31/32 under27
+  default2 (twice unity), zero mute, boost can clip. Sound-local controls31/32 under27
   use16-byte packets/f64 at8; never confuse terminal geometry/text controls.
   Configure before activation without context/source creation; current/future
   voices share master/8 pre-scale, original voice gain and curve budget remain.
-  Last-voice mixer disposal retains gain; fresh Host/restore/reboot resets1.
+  Last-voice mixer disposal retains gain; fresh Host/restore/reboot resets2.
   Getter does not create a writer on reader exhaustion; failed setter acquisition
   does not open another owner for diagnostics. Mounted init may set it explicitly;
   no `.wdos.json` alias or personal init edit. Check audio `--check "master volume"`.

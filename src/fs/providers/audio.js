@@ -1,5 +1,5 @@
 import { OPEN, STATUS } from '../status.js';
-import { AUDIO_CONTROL as C, AUDIO_LIMIT as L, AUDIO_REASON as R, AUDIO_STATE as S, parseAudioEnvelope } from '../audio-protocol.js';
+import { AUDIO_CONTROL as C, AUDIO_DEFAULT_MASTER_GAIN, AUDIO_LIMIT as L, AUDIO_REASON as R, AUDIO_STATE as S, parseAudioEnvelope } from '../audio-protocol.js';
 
 /** @typedef {{rate:number,count:number,bytes:number}} Metadata */
 /** @typedef {{pcm:Uint8Array|null,decoded:unknown,generation:number,refs:number,charge:number}} Clip */
@@ -26,7 +26,7 @@ export class AudioProvider {
     this.nextOwner = 1; this.nextClip = 1; this.nextVoice = 1;
     this.charged = 0;
     this.mixerCharge = 0;
-    this.masterGain = 1;
+    this.masterGain = AUDIO_DEFAULT_MASTER_GAIN;
     this.releaseObserver = this.backend.observe(() => this.reconcile());
   }
   forHost() { return new AudioProvider(this.factory); }

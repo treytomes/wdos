@@ -1,4 +1,6 @@
 /** Version 1 sound-local namespace. These are CONTROL requests, not syscalls. */
+/** App-wide digital master default; applied before the existing output clamp. */
+export const AUDIO_DEFAULT_MASTER_GAIN = 2;
 export const AUDIO_CONTROL = Object.freeze({
   capabilities: 20, state: 21, lastResult: 22, begin: 23, abort: 24,
   commit: 25, start: 26, voiceState: 27, stop: 28, setGain: 29, stopAll: 30,

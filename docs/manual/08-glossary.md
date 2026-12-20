@@ -656,7 +656,7 @@ Requires audio-synth. Validate whole finite-real vector before allocation; 1..11
 
 **`audio-master-volume`** · *procedure*  
 `(audio-master-volume)`  
-Return the per-Host master gain multiplier, initially1. Pure sound-device query: no activation, playback or writable-owner acquisition.
+Return the per-Host master gain multiplier, initially2 (twice unity gain). Pure sound-device query: no activation, playback or writable-owner acquisition.
 
 **`audio-normalize-samples`** · *procedure*  
 `(audio-normalize-samples samples peak)`  
@@ -752,7 +752,7 @@ Whether value is a canonical tracked voice token with valid private fields, incl
 
 **`set-audio-master-volume!`** · *procedure*  
 `(set-audio-master-volume! gain)`  
-Set the per-Host master gain for all current/future voices before the output clamp. Finite real0..16;1 is normal,0 mutes, values above1 boost and can clip. Does not activate sound or start/restart voices; per-voice/recipe gains are unchanged. Unspecified result. Put an explicit call in mounted init.lisp to configure startup; reboot/accepted restore resets to1.
+Set the per-Host master gain for all current/future voices before the output clamp. Finite real0..16;1 is unity,2 is the app default,0 mutes, values above1 boost and can clip. Does not activate sound or start/restart voices; per-voice/recipe gains are unchanged. Unspecified result. Put an explicit call in mounted init.lisp to configure startup; reboot/accepted restore resets to2.
 
 **`set-audio-voice-gain!`** · *procedure*  
 `(set-audio-voice-gain! voice gain)`  

@@ -68,13 +68,16 @@ checks are not speaker or new Tauri streaming listening certification.
 These built-in controls affect every current/future voice in the same VM Host:
 
 ```lisp
-(audio-master-volume)           ; initially 1 (normal gain)
+(audio-master-volume)           ; initially 2 (twice unity gain)
 (set-audio-master-volume! 4)    ; four-times digital gain, not an OS volume setting
 (set-audio-master-volume! 0)    ; mute; voices still run/end normally
-(set-audio-master-volume! 1)    ; restore normal gain
+(set-audio-master-volume! 2)    ; restore the app default
+(set-audio-master-volume! 1)    ; unity gain (the previous, quieter default)
 ```
 
-Gain is a finite real **0..16**. Values above1 boost quiet effects before the
+Gain is a finite real **0..16**, default **2** for all finite and streamed sounds.
+This doubles unclipped sample amplitude (about+6dB), not perceived loudness.
+Values above1 boost quiet effects before the
 existing output clamp; start with2 or4, not16, and reduce it if sound clips or
 distorts. For example the bundled power-on recipe stores a deliberately quiet
 gain0.02; master gain does not rewrite that recipe, PCM, per-voice gain or timing.
@@ -91,7 +94,7 @@ old voices. Browser activation below is still required; Tauri keeps its automati
 startup policy. The query never creates a writable owner or native audio source.
 The setter returns unspecified, leaving `_` unchanged. Unsupported backends
 refuse instead of claiming success. Gain survives mixer disposal between clips;
-reboot/accepted image restore resets it to1. Startup `init.lisp` reapplies it on
+reboot/accepted image restore resets it to2. Startup `init.lisp` reapplies it on
 boot; it is not a new `.wdos.json` key or automatically persisted image setting.
 
 ## Sound activation

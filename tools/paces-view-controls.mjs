@@ -98,6 +98,19 @@ await check('trusted multiline REPL input survives zoom16 and return with its da
   screen.page.setZoom(1);keyboard.key('Enter');keyboard.release('Enter');
   assert.equal(await pending,'(+ 1\n   2)');screen.dispose();text.consoleInput.dispose();
 });
+await check('nonempty REPL reflow retains the visible prompt prefix while empty readers reacquire on grid resize',async()=>{
+  const keyboard=makeKeyboard();
+  Object.assign(keyboard.window,{innerWidth:800,innerHeight:600,devicePixelRatio:1});
+  const screen=createDisplaySystem({canvas:makeCanvas(),window:keyboard.window,document:makeDocument(),atlas:ATLAS});
+  const text=screen.text;assert.ok(text);text.print('> ');
+  const pending=text.input({clipboard:true,byteLimit:4096,window:keyboard.window});
+  text.pastePromptText('abc');screen.page.setZoom(4);
+  assert.equal(text.cell(0,0),'>');assert.equal(text.cell(2,0),'a');
+  keyboard.key('Enter');keyboard.release('Enter');assert.equal(await pending,'abc');
+  const empty=text.input({clipboard:true,byteLimit:4096,window:keyboard.window});
+  screen.page.setZoom(8);assert.equal(await empty,null);
+  screen.dispose();text.consoleInput.dispose();
+});
 
 function controlsFixture(){
   const slider=Object.assign(new EventTarget(),{value:'1',attributes:new Map(),setAttribute(/** @type {string} */k,/** @type {string} */v){this.attributes.set(k,v);}});

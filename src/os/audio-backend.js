@@ -1,4 +1,4 @@
-import { decodeAudioPCM } from '../fs/audio-protocol.js';
+import { AUDIO_DEFAULT_MASTER_GAIN, decodeAudioPCM } from '../fs/audio-protocol.js';
 import { PCMStream } from './pcm-stream.js';
 
 /**
@@ -33,7 +33,7 @@ export class RecordingAudioBackend {
   events = [];
   /** @type {Set<{buffer:Float32Array,rate:number,gain:number,end:number,ended:()=>void}>} */
   voices = new Set();
-  masterGain = 1;
+  masterGain = AUDIO_DEFAULT_MASTER_GAIN;
   /** @type {Set<PCMStream>} */
   streams = new Set();
   state() { return this.status; }
@@ -190,7 +190,7 @@ export class PageAudio {
     let mixer = null;
     /** @type {WaveShaperNode | null} */
     let clamp = null;
-    let masterGain = 1;
+    let masterGain = AUDIO_DEFAULT_MASTER_GAIN;
     const page = this;
     const ensureMixer = () => {
       const ctx = page.context;

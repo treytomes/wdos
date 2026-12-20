@@ -77,13 +77,13 @@
 (define (audio-ready?) (eq? (audio-state) 'ready))
 (define (audio-master-volume)
   "(audio-master-volume)
-Return the per-Host master gain multiplier, initially1. Pure sound-device query: no activation, playback or writable-owner acquisition."
+Return the per-Host master gain multiplier, initially2 (twice unity gain). Pure sound-device query: no activation, playback or writable-owner acquisition."
   (let ((reply (%audio-control 31 (%audio-packet 16))))
     (unless (vector? reply) (error "audio-master-volume: query refused" reply))
     (%audio-get-f64 reply 8)))
 (define (set-audio-master-volume! gain)
   "(set-audio-master-volume! gain)
-Set the per-Host master gain for all current/future voices before the output clamp. Finite real0..16;1 is normal,0 mutes, values above1 boost and can clip. Does not activate sound or start/restart voices; per-voice/recipe gains are unchanged. Unspecified result. Put an explicit call in mounted init.lisp to configure startup; reboot/accepted restore resets to1."
+Set the per-Host master gain for all current/future voices before the output clamp. Finite real0..16;1 is unity,2 is the app default,0 mutes, values above1 boost and can clip. Does not activate sound or start/restart voices; per-voice/recipe gains are unchanged. Unspecified result. Put an explicit call in mounted init.lisp to configure startup; reboot/accepted restore resets to2."
   (unless (and (real? gain) (finite? gain) (<= 0 gain 16))
     (error "set-audio-master-volume!: expected finite real0..16"))
   (let ((reply (%audio-writer-control 32
