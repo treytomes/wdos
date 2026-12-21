@@ -24,10 +24,88 @@ async function state(predicate, label, timeout) {
     return predicate(value) && value;
   }, label, timeout).catch(error => { throw new Error(error.message + ': ' + JSON.stringify(last)); });
 }
+async function runOverlayRegression() {
+  const folder = vscode.workspace.workspaceFolders[0].uri.fsPath;
+  await vscode.extensions.getExtension('treytomes.wdos').activate();
+  const file = path.join(folder, 'overlay-regression.lisp');
+  fs.writeFileSync(file, `(define overlay-frames 0) (define overlay-cleaned #f)
+    (with-input-events '(key)
+      (lambda ()
+        (let ((overlay (make-display 'text)))
+          (dynamic-wind (lambda () #f)
+            (lambda ()
+              (install-display! overlay 0)
+              (let loop ()
+                (set! overlay-frames (+ overlay-frames 1))
+                (console-flush) (wait-frame)
+                (loop)))
+            (lambda ()
+              (uninstall-display! overlay) (release-display! overlay)
+              (set! overlay-cleaned #t))))))`);
+  await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file));
+  try {
+    let result = await vscode.commands.executeCommand('wdos.runPreview', { file });
+    assert.ok(!result?.error, result?.error);
+    await state(value => value.state === 'running' && value.input === 'general' &&
+      value.progress.calls > 50, 'foreground overlay frame progress');
+    await vscode.commands.executeCommand('wdos.interruptPreview');
+    const first = await state(value => value.state === 'debugger-input' &&
+      value.restarts.includes('continue') && value.input === 'line', 'foreground overlay debugger');
+    assert.equal(first.error, null);
+    assert.equal(first.capabilities.writableSource, false);
+    await vscode.commands.executeCommand('wdos.evaluatePreview', '(begin (unless (>= overlay-frames 3) (error "overlay frames did not advance")) (set! overlay-frames 4) overlay-frames)');
+    await state(value => value.result?.value === '4' && value.input === 'line', 'overlay debugger evaluation');
+    await vscode.commands.executeCommand('wdos.continuePreview');
+    const continued = await state(value => value.input === 'general' && !value.condition, 'overlay continue');
+    await state(value => value.progress.calls > continued.progress.calls + 20, 'overlay resumed calls');
+    await vscode.commands.executeCommand('wdos.interruptPreview');
+    await state(value => value.state === 'debugger-input' && value.input === 'line', 'overlay interrupt');
+    await vscode.commands.executeCommand('wdos.evaluatePreview', '(> overlay-frames 4)');
+    await state(value => value.result?.value === '#t', 'overlay continued frame progress');
+    await vscode.commands.executeCommand('wdos.abortPreview');
+    await state(value => value.state === 'prompt' && value.input === 'line', 'overlay abort cleanup');
+    await vscode.commands.executeCommand('wdos.evaluatePreview', 'overlay-cleaned');
+    await state(value => value.result?.value === '#t', 'overlay resources released');
+    await vscode.commands.executeCommand('wdos.restartPreview');
+    const restarted = await state(value => value.state === 'running' && value.input === 'general' &&
+      value.progress.calls > 50, 'overlay restart');
+    assert.ok(restarted.generation > first.generation);
+    await vscode.commands.executeCommand('wdos.closePreview');
+
+    // Production uses the same data-only overlay but has no debugger.
+    const source = `(with-input-events '(key) (lambda ()
+      (let ((overlay (make-display 'text)))
+        (dynamic-wind (lambda () #f)
+          (lambda () (install-display! overlay 0)
+            (do ((i 0 (+ i 1))) ((= i 4)) (console-flush) (wait-frame)))
+          (lambda () (uninstall-display! overlay) (release-display! overlay))))))`;
+    const bytes = Buffer.from(source);
+    const bundle = { format: 1, name: 'Overlay regression', version: '1', entry: 'main.lisp', args: [],
+      files: [{ path: 'main.lisp', size: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), base64: bytes.toString('base64') }] };
+    fs.writeFileSync(path.join(folder, 'overlay-application.json'), JSON.stringify(bundle));
+    const projectFile = path.join(folder, 'wdos.project.json');
+    const originalProject = fs.existsSync(projectFile) ? fs.readFileSync(projectFile) : null;
+    try {
+      fs.writeFileSync(projectFile, JSON.stringify({ format: 1,
+        applications: [{ name: 'Overlay regression', entry: 'main.lisp', profile: 'packaged-application', bundle: 'overlay-application.json' }] }));
+      result = await vscode.commands.executeCommand('wdos.runPreview', { mode: 'production', application: 'Overlay regression' });
+      assert.ok(!result?.error, result?.error);
+      const complete = await state(value => value.mode === 'production' && value.state === 'complete', 'production overlay frame completion');
+      assert.equal(complete.error, null);
+      assert.equal(complete.debugger, 0);
+      assert.equal(complete.capabilities.writableSource, false);
+    } finally {
+      if (originalProject) fs.writeFileSync(projectFile, originalProject);
+      else fs.unlinkSync(projectFile);
+    }
+    console.log('Foreground text overlay: development frames/debugger/cleanup/restart and production completion passed.');
+  } finally { await vscode.commands.executeCommand('wdos.closePreview'); }
+}
 async function run() {
   const folder = vscode.workspace.workspaceFolders[0].uri.fsPath;
   const extension = vscode.extensions.getExtension('treytomes.wdos');
   await extension.activate();
+  await runOverlayRegression();
   const file = path.join(folder, 'preview.lisp');
   fs.writeFileSync(path.join(folder, 'init.lisp'), '(error "preview must not load personal init")');
   fs.writeFileSync(file, '(console-write-at! 1 1 "Actual wdos canvas") (define answer 42) (error "preview break")');
@@ -153,4 +231,4 @@ async function run() {
     console.log('wdos live webview: real canvas Host, external compiled worker, debugger/evaluate/abort/restart and exact production bundle passed.');
   } finally { await vscode.commands.executeCommand('wdos.closePreview'); }
 }
-module.exports = { run };
+module.exports = { run, runOverlayRegression };

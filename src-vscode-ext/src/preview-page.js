@@ -11,7 +11,7 @@ const restartButton = document.getElementById('restart');
 const pauseButton = document.getElementById('pause');
 const audioButton = document.getElementById('audio');
 const hostButton = document.getElementById('host-key');
-let configuration, modules, screen, machine, application, audio, kernel, hostKey;
+let configuration, modules, screen, terminal, machine, application, audio, kernel, hostKey;
 let generation = 0, frame = 0, closed = false, state = 'preparing', snapshot;
 let lastError = null;
 let previousPublication = '';
@@ -27,7 +27,7 @@ const report = message => {
 };
 function publish() {
   const value = { state, mode: configuration?.mode, generation,
-    input: screen?.text?.consoleInput.selection === 2 ? 'general' : screen?.text?.inputActive ? 'line' : 'none',
+    input: terminal?.consoleInput.selection === 2 ? 'general' : terminal?.inputActive ? 'line' : 'none',
     debugger: snapshot?.level ?? 0, condition: snapshot?.condition, result: snapshot?.result, restarts: snapshot?.restarts ?? [], error: lastError,
     audio: configuration?.mode === 'production' ? 'unavailable' : audio?.state() ?? 'unavailable',
     progress,
@@ -95,9 +95,9 @@ function debuggerView() {
 }
 function submit(line) {
   try {
-    if (configuration.mode !== 'development' || !['prompt', 'debugger-input'].includes(state) || !screen.text.inputActive)
+    if (configuration.mode !== 'development' || !['prompt', 'debugger-input'].includes(state) || !terminal?.inputActive)
       throw new Error('Return to an empty REPL/debugger input boundary first');
-    screen.text.submitHostLine(line); audio.setHidden(false); canvas.focus();
+    terminal.submitHostLine(line); audio.setHidden(false); canvas.focus();
   } catch (error) { report(error.message); }
 }
 function disposeVM() {
@@ -107,7 +107,7 @@ function disposeVM() {
   kernel = null; machine = null; receiveWorker = null; mirror = null;
   for (const wait of pending.values()) { clearTimeout(wait.timer); wait.reject(new Error('Preview restarted')); }
   pending.clear();
-  screen?.dispose(); screen = null;
+  screen?.dispose(); screen = null; terminal = null;
   post({ type: 'stop', generation });
 }
 async function boot() {
@@ -120,12 +120,15 @@ async function boot() {
   const app = configuration.mode === 'production' ? await m.decodeAppBundle(configuration.bundle) : null;
   if (closed || generation !== ticket) return;
   screen = m.createDisplaySystem({ atlas, canvas, insetBottom: 48 });
-  screen.text.consoleInput.pointer.bind(screen.page.canvas);
+  // The frontmost text display may become an application-owned data-only layer.
+  // Retain the protected console's input owner for this VM's whole lifetime.
+  terminal = screen.display(3);
+  terminal.consoleInput.pointer.bind(screen.page.canvas);
   const budget = { bytes: 8 * 1024 * 1024, providers: [] };
   const temporary = () => quotaMemory(m.MemoryProvider, budget, m.STATUS.noSpace, 4 * 1024 * 1024);
   if (configuration.mode === 'production') {
     application = m.createApplication({ app, library: m.library, runtime: new Uint8Array(0), compiler: new Uint8Array(0),
-      text: screen.text, page: screen.page, spawn: () => spawn(ticket), transport: transportOptions(ticket),
+      text: terminal, page: screen.page, spawn: () => spawn(ticket), transport: transportOptions(ticket),
       toasts: screen.toasts,
       onFault: message => { state = 'failed'; report(message); } });
     machine = application.machine;
@@ -157,7 +160,7 @@ async function boot() {
       },
       onFault: message => { state = 'failed'; report(message); publish(); },
     });
-    const console = m.createConsole({ text: screen.text, page: screen.page, kernel, vfs: files });
+    const console = m.createConsole({ text: terminal, page: screen.page, kernel, vfs: files });
     machine = console.machine;
   }
   screen.start(); canvas.focus();
@@ -172,9 +175,9 @@ async function boot() {
       }
       // Readiness observation only, capped at two; not a frame-rate benchmark.
       progress.frameTicks = Math.min(2, progress.frameTicks + 1);
-      if (configuration.mode === 'production' && screen.text.consoleInput.selection === 2) state = 'running';
-      else if (configuration.mode === 'production' && screen.text.inputActive) state = 'application-input';
-      else if (configuration.mode === 'development' && state === 'starting' && screen.text.consoleInput.selection === 2) state = 'running';
+      if (configuration.mode === 'production' && terminal.consoleInput.selection === 2) state = 'running';
+      else if (configuration.mode === 'production' && terminal.inputActive) state = 'application-input';
+      else if (configuration.mode === 'development' && state === 'starting' && terminal.consoleInput.selection === 2) state = 'running';
       status.textContent = configuration.mode + ' — ' + state + ' — ' + configuration.fingerprint.slice(0, 12);
       publish();
       frame = requestAnimationFrame(tick);
