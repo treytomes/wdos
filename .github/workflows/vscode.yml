@@ -56,6 +56,8 @@ jobs:
         working-directory: src-vscode-ext
       - run: npm run compiler -- --check
       - run: npm run typecheck
+      - name: Generate the runtime font atlas
+        run: npm run atlas
       - run: npm test
         working-directory: src-vscode-ext
       - run: xvfb-run -a npm run test:vscode
