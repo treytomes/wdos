@@ -1,5 +1,20 @@
 # What wdos has built
 
+## Tauri closes its console on explicit Lisp exit — 2026-12-20
+
+Both compiled and reference kernels emit host-only `onExit` after explicit exit
+has closed Host resources. The console page defers one normal current-window
+close, granted only to the main Tauri window. Browser/PWA tabs stay open;
+reboot, ordinary errors/debugger pauses and native worker faults never close
+the window. Refusal notifies on the still-halted console, without retry,
+restart, forced destruction or app-wide process exit. Shut down uses the same
+explicit `(exit)` path, including nonzero statuses. Closing does not save images.
+Window-exit11 checks include actual exits in both VMs, cleanup ordering, fake
+worker fault/reboot messages, browser refusal and an injected native bridge.
+PWA31, view-controls14, OS52, focused kernel exit2 and CLI exit3 checks passed;
+typecheck and refreshed offline-cache/site builds passed.
+No actual personal Tauri window was launched or closed by these checks.
+
 ## Default sound master gain doubled — 2026-12-20
 
 The shared sound default is now2 rather than1, for finite clips and PCM streams

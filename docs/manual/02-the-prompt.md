@@ -901,9 +901,10 @@ Common Lisp would.
 
 ## Ending a session
 
-`(exit)` stops the Lisp machine, and the console no longer accepts input.
-Reload the page to start a new session. Your `/home` files and saved images are
-kept.
+`(exit)` stops the Lisp machine and closes the console window in Tauri.
+In a browser the tab stays open, but the console no longer accepts input.
+Relaunch Tauri or reload the browser page to start a new session. Your `/home`
+files and saved images are kept; unsaved definitions are not automatically saved.
 
 `(reboot)` restarts the machine instead. The page loads again, the kernel and
 `/etc/init.lisp` run from the top, and the banner appears as it did at the

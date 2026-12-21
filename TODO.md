@@ -119,6 +119,49 @@ I1–I10 and the completed internal-`define` compiler fix are archived in
       license is checked (deferred in I1).
 
 
+## Track J — JavaScript refinement, Lisp migration and JavaScript compilation
+
+Work in this order: review/refine the existing JavaScript, decide what belongs
+on the WASM/Lisp side, then build a Lisp-to-JavaScript compiler target. This
+track does not replace the current compiled worker or imply a wholesale rewrite.
+
+### J1. Review and refine the JavaScript
+
+- [ ] Inventory the page, display/input, filesystem, OS/worker bridges and shared
+      helpers; distinguish browser/native platform code from portable logic.
+- [ ] Review correctness, ownership/cleanup, module boundaries, duplication,
+      typing and performance. Establish measurements before optimizing.
+- [ ] Refine the code in bounded changes with focused regressions. Preserve
+      printing, ports, `_`, history, prompt/debugger behavior and platform policies.
+
+### J2. Move suitable logic into WASM/Lisp
+
+- [ ] Review what else can move from JavaScript into existing Lisp libraries or
+      the compiled runtime: pure algorithms, validation and state machines first.
+- [ ] Compare portability, runtime/transport costs and testability for each
+      candidate. Keep DOM/canvas/native API access and trusted capability
+      enforcement in the host where appropriate.
+- [ ] Migrate selected candidates incrementally, maintaining public contracts,
+      resource bounds and both-evaluator behavior where supported. Document what
+      remains in JavaScript and why before proceeding to J3.
+
+### J3. Build the Lisp-to-JavaScript transpiler
+
+- [ ] Define the supported dialect/runtime contract and explicit JavaScript
+      interoperability for objects, properties, methods and callbacks. Specify
+      async behavior and unsupported features rather than silently approximating.
+- [ ] Reuse the existing reader, hygienic macro expansion and variable/closure
+      analysis; separate reusable compiler frontend work from Wasm-specific
+      generation and add a JavaScript emitter.
+- [ ] Build a generated-code runtime using suitable reference-evaluator
+      components. Preserve truth semantics, exact numbers, mutable data,
+      closures/assignment, multiple values and proper tail calls; explicitly
+      scope conditions/restarts, suspension, `eval` and image compatibility.
+- [ ] Emit static ES modules with build integration and source maps. Start with
+      a small pure-logic module, then expand through reference/Wasm/JavaScript
+      parity tests and an explicit host-interop fixture before migrating
+      platform-facing application code. No browser `eval` requirement.
+
 ## Optional future work
 
 - Gamepad and touch/pen implementation remain separate input milestones; do not

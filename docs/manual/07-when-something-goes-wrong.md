@@ -167,7 +167,7 @@ for a fault.
 | The page reloads once on the first visit | The service worker has to control the page before the machine can run ([Chapter 1](01-getting-started.md#in-the-browser)) |
 | `(define ...)` prints nothing | A definition answers nothing, so there is nothing to print ([Chapter 2](02-the-prompt.md#what-gets-printed)) |
 | The next prompt is on the same line as your output | Output has no new line unless you ask for one: use `(newline)` or `echo` ([Chapter 2](02-the-prompt.md#what-gets-printed)) |
-| Tests print their summary after `(run-tests)`, but no prompt follows | The batch runner calls `exit`, which halts the VM. Use `(run-tests/report)` to keep working; after a halt, use the reboot menu or reload ([Chapter 4](04-source-files.md#running-tests-at-the-prompt)) |
+| Tests print their summary after `(run-tests)`, but no prompt follows (or the Tauri window closes) | The batch runner calls `exit`, which halts the VM and closes the Tauri console. Use `(run-tests/report)` to keep working; relaunch Tauri or use the browser's reboot menu/reload ([Chapter 4](04-source-files.md#running-tests-at-the-prompt)) |
 | An old `.wdimg` file will not restore | An image belongs to the wdos version that saved it. Keep your `.lisp` files ([Chapter 5](05-images.md#what-an-image-is)) |
 | Saving refuses a display handle or live terminal port | Close ports and keep handles local, not in globals or `_`; stale handles are refused too ([Chapter 5](05-images.md#what-cannot-be-saved)) |
 | A program text overlay disappears at the prompt | Line/debugger input suppresses program layers for readability, without erasing them; solid layer 7 remains visible ([Chapter 12](12-console-input-and-layers.md#program-layers)) |

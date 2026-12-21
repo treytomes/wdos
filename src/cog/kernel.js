@@ -244,6 +244,7 @@ const TIME_BUDGET_MS = 5000;
  * @property {number} [timeBudgetMs] how long one datum may run
  * @property {string} [homeSource] cached mounted source; defaults to neutral "home"
  * @property {(state:'prompt'|'continuation'|'executing')=>void} [onReplState] private page lifecycle (not image support)
+ * @property {(status:number)=>void} [onExit] explicit exit only, after Host cleanup; never reboot/errors
  * @property {string} [libRoot] where `lib/` is, for `require` and the macro expander
  * @property {(path: string) => string} [readLib] reads a file under `libRoot`, which
  *   lives with the page rather than on the machine's disk
@@ -602,6 +603,7 @@ export function createCogKernel(options = {}) {
         say(host, s, printed);
         if (thrown instanceof Exit) {
           host.syscall(SYSCALL.exit, thrown.status);
+          options.onExit?.(thrown.status);
           return;
         }
         if (thrown instanceof Reboot) {

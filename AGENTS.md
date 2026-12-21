@@ -88,6 +88,13 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 ## Quirks & Gotchas
 
+- **Explicit Lisp exit closes only the Tauri console window.**
+  Both kernels' host-only `onExit` runs after Host exit/cleanup; faults/reboot do
+  not emit it. `window-exit.js` defers one normal current-window close, never
+  forced destroy/app-wide exit; browser tabs remain open. Main-window-only
+  `core:window:allow-close` permission and refusal notification stay page-owned.
+  Check window-exit (both actual VMs plus injected bridge, not OS certification).
+
 - **VM toolbar zoom is logical relayout, not DPR or browser zoom.**
   `Page.setZoom` accepts integers1..16, divides the chrome-free viewport and
   relays out installed/hidden reserves together. Above1x backing DPR is1 and

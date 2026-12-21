@@ -475,10 +475,11 @@ It prints the PASS/FAIL lines and the `== RESULT: ... ==` summary, returns
 
 **`run-tests` is the batch runner.** It prints the same report, then calls
 `exit`: status 0 when all checks pass and at least one ran, otherwise status 1.
-In wdos, Lisp is the machine, so this halts the VM. The missing prompt after its
-summary is deliberate, not a computation still running. Use the **reboot** menu
+In wdos, Lisp is the machine, so this halts the VM and closes the Tauri console
+window. In a browser, the missing prompt after its summary is deliberate, not a
+computation still running. Relaunch Tauri, or use the browser's **reboot** menu
 or reload the page to start again; `/home` files remain, but unsaved definitions
-are lost.
+are lost. Use `run-tests/report` to retain the session and window.
 
 Some suite files end with `(run-tests)` themselves. Loading one also halts the
 VM after its report; use a copy in `/home` ending in `(run-tests/report)` for

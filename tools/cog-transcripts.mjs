@@ -86,13 +86,15 @@ export function cogTranscript(name) {
  * @param {boolean} [boot] whether it loads `/etc/init.lisp` first, as the page's does
  * @param {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} [ports] where
  *   to keep the worker it starts, for the caller to stop
+ * @param {(status:number)=>void} [onExit] explicit exit lifecycle, after cleanup
  * @returns {import('../src/os/index.js').KernelImage} the kernel
  */
-export function compiledKernel(boot = false, ports = []) {
+export function compiledKernel(boot = false, ports = [], onExit) {
   return createReplWorkerKernel({
     runtime: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm'))),
     compiler: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm'))),
     config: APP_CONFIG,
+    onExit,
     // Unless it boots, as the transcripts are typed: on a bare session, what
     // cog-lisp's REPL has.
     ...(boot ? {} : { init: null }),
@@ -123,7 +125,7 @@ export function wdosTranscript(name, options = {}) {
  * some files.
  *
  * @param {string[]} typed the lines
- * @param {{ compiled?: boolean, files?: Record<string, string>, boot?: boolean, lib?: boolean, audio?: () => import('../src/os/audio-backend.js').AudioBackend, vfs?: import('../src/fs/vfs.js').Vfs }} [options] whether
+ * @param {{ compiled?: boolean, files?: Record<string, string>, boot?: boolean, lib?: boolean, audio?: () => import('../src/os/audio-backend.js').AudioBackend, vfs?: import('../src/fs/vfs.js').Vfs, onExit?:(status:number)=>void }} [options] whether
  *   to type them into the compiled REPL rather than E3's prompt, files to
  *   write into the machine first, by absolute path, whether the prompt
  *   loads the seeded `/etc/init.lisp` first, as the page's does, and whether
@@ -176,11 +178,12 @@ export async function typeLines(typed, options = {}) {
   /** @type {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} */
   const ports = [];
   const kernel = options.compiled
-    ? compiledKernel(options.boot, ports)
+    ? compiledKernel(options.boot, ports, options.onExit)
     : createCogKernel({
         ...(options.boot ? {} : { init: null }),
         readLib: (path) => readFileSync(join(ROOT, path), 'utf8'),
         config: APP_CONFIG,
+        onExit:options.onExit,
       });
   const machine = new Machine({ terminal, kernel, vfs });
   held = machine;

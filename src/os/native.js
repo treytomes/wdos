@@ -152,6 +152,14 @@ export const nativeFullscreen = {
   set:value=>/** @type {any} */(globalThis).__TAURI__.window.getCurrentWindow().setFullscreen(value),
   onChange:listener=>/** @type {any} */(globalThis).__TAURI__.window.getCurrentWindow().onResized(listener),
 };
+
+/** Close this Tauri window through its normal close-request lifecycle. */
+export async function closeWindow() {
+  if(!isTauri())throw new Error('Native window close unavailable');
+  const window=/** @type {any} */(globalThis).__TAURI__?.window?.getCurrentWindow?.();
+  if(typeof window?.close!=='function')throw new Error('Native window close unavailable');
+  await window.close();
+}
 /** Native app permissions, automatic availability, no enable/activation gate.
  * Commands acquire the OS service lazily on explicit access only.
  * @type {import('../fs/clipboard.js').ClipboardBackend} */

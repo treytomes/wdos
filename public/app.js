@@ -38,6 +38,7 @@ import { canRunInWorker, createReplWorkerKernel } from './src/wasm/repl-worker-k
 import { missingLine, probe } from './src/wasm/probe.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { bindViewControls } from './src/os/view-controls.js';
+import { createWindowExit } from './src/os/window-exit.js';
 import { createRoot } from './src/fs/root.js';
 import { pageClipboard } from './src/os/clipboard-browser.js';
 import { PageAudio } from './src/os/audio-backend.js';
@@ -169,10 +170,11 @@ async function isolate() {
  * @param {import('./src/config.js').AppConfig} config the app's name and version, which the boot header prints
  * @param {string} homeSource pure mounted-home label for the private prompt cache
  * @param {NonNullable<import('./src/wasm/repl-worker-kernel.js').ReplWorkerKernelOptions['onReplState']>} onReplState private lifecycle
+ * @param {(status:number)=>void} onExit explicit exit after cleanup
  * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }>} the kernel; it brings no memory of its own
  * @throws {Error} when a module cannot be fetched
  */
-async function loadCompiledKernel(config, homeSource, onReplState) {
+async function loadCompiledKernel(config, homeSource, onReplState, onExit) {
   const [runtime, compiler] = await Promise.all(
     ['assets/wasm/wdos-runtime.wasm', 'assets/wasm/wdos-compiler.wasm'].map(async (path) => {
       const response = await fetch(path);
@@ -180,7 +182,7 @@ async function loadCompiledKernel(config, homeSource, onReplState) {
       return new Uint8Array(await response.arrayBuffer());
     }),
   );
-  return { kernel: createReplWorkerKernel({ runtime, compiler, config, homeSource, onReplState }), memory: undefined };
+  return { kernel: createReplWorkerKernel({ runtime, compiler, config, homeSource, onReplState, onExit }), memory: undefined };
 }
 
 /**
@@ -222,15 +224,16 @@ async function fetchLibrary() {
  * @param {import('./src/config.js').AppConfig} config the app's name and version, which the boot header prints
  * @param {string} homeSource pure mounted-home label for the private prompt cache
  * @param {NonNullable<import('./src/cog/kernel.js').CogKernelOptions['onReplState']>} onReplState private lifecycle
+ * @param {(status:number)=>void} onExit explicit exit after cleanup
  * @returns {{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }} the kernel; it brings no memory of its own
  */
-function loadCogKernel(library, config, homeSource, onReplState) {
+function loadCogKernel(library, config, homeSource, onReplState, onExit) {
   const readLib = (/** @type {string} */ path) => {
     const text = library.get(path);
     if (text === undefined) throw new Error(`not in lib/: ${path}`);
     return text;
   };
-  return { kernel: createCogKernel({ readLib, config, homeSource, onReplState }), memory: undefined };
+  return { kernel: createCogKernel({ readLib, config, homeSource, onReplState, onExit }), memory: undefined };
 }
 
 /**
@@ -494,10 +497,12 @@ async function main() {
   // partially initialized page helpers during an awaited module download.
   let replState = 'starting';
   let replFailures = 0;
+  const exitWindow=createWindowExit({desktop:native.isTauri(),close:()=>native.closeWindow(),
+    notify:message=>{viewFeedback?.post(message,2,4000);}});
   const kernel = compiled ? await loadCompiledKernel(config, disk.source, (state) => {
     replState = state;
     if (state === 'debugger-input' || state === 'failed') replFailures++;
-  }) : loadCogKernel(library, config, disk.source, (state) => { replState = state; });
+  },exitWindow) : loadCogKernel(library, config, disk.source, (state) => { replState = state; },exitWindow);
   const hostKey = listenForHostKey({
     target: window,
     code: savedHostKey(storage),

@@ -30,6 +30,7 @@ const MODULES = [
   'paces-config.mjs',
   'paces-pwa.mjs',
   'paces-view-controls.mjs',
+  'paces-window-exit.mjs',
   'paces-os.mjs',
   'paces-path.mjs',
   'paces-vfs.mjs',

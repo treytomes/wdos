@@ -317,9 +317,13 @@ explains the restarts it offers.
 
 ### Stopping, and starting again
 
-`(exit)` halts the machine and the console stops responding. Reload the page to
-start a new session. Your files in `/home`, and any image you saved, are still
-there.
+`(exit)` halts the machine and, in Tauri, also closes the console window after
+VM cleanup. In a browser it leaves the tab open with the console stopped; reload
+the page to start a new session. Your files in `/home`, and any image you saved,
+are still there. Unsaved VM definitions are lost; exit does not save an image.
+Explicit nonzero exit codes close the Tauri window too. Ordinary errors/debugger
+pauses and native worker faults do not close it. A refused native close reports
+the refusal and leaves the halted console visible.
 
 `(reboot)` starts the machine again instead. The page loads once more and the
 console shows the banner as it did at the start. `/home` keeps its files, and

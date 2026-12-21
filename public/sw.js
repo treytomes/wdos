@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '2bb50cf41c5b';
+const VERSION = 'c100ab102146';
 const CACHE = `wdos-${VERSION}`;
 
 // What another app shares with the installed app (the manifest's
@@ -101,6 +101,7 @@ const PRECACHE = [
   './src/fs/providers/audio.js',
   './src/os/audio-backend.js',
   './src/os/view-controls.js',
+  './src/os/window-exit.js',
   './src/os/pcm-stream.js',
   './src/os/audio-sleep.js',
   './docs/examples/audio-tone.lisp',

@@ -86,6 +86,7 @@ const PENDING = Symbol('pending');
  * @property {(snapshot: unknown) => void} [onDebuggerSnapshot] bounded protected runtime metadata, never session evaluation
  * @property {Uint8Array} [script] fresh batch-entry data; no banner or REPL
  * @property {(message: string) => void} [onFault] batch host diagnostic sink
+ * @property {(status:number)=>void} [onExit] explicit exit only, after Host cleanup; never reboot/fault
  * @property {{buffer:(size:number)=>ArrayBufferLike,
  * wake:(state:{answer:number,identity:number,data:Uint8Array})=>void,
  * sync:(state:{keys:Int32Array,clock:BigInt64Array})=>void,
@@ -497,6 +498,7 @@ export function createReplWorkerKernel(options) {
       host.syscall(SYSCALL.reboot);
     } else if (message.type === 'exit') {
       halt(host, message.status);
+      options.onExit?.(message.status);
     } else if (message.type === 'fault') {
       if (options.onFault) options.onFault(message.message);
       else if (typeof host.reportWorkerFault === 'function')
