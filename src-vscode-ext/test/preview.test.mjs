@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { PreviewVM } from '../src/preview-server.mjs';
 import { defaultRoot } from '../src/runtime.mjs';
 import { createRoot } from '../../src/fs/root.js';
@@ -17,6 +18,44 @@ import { temporaryDirectory } from './fixtures.mjs';
 const require = createRequire(import.meta.url);
 const wire = require('../src/preview-wire.js');
 const { PreviewPanel } = require('../src/preview.js');
+
+test('preview reporting and debugger use the retained terminal with a foreground data-only layer', () => {
+  const manager = new DisplayManager();
+  manager.registerType(1, options => new SolidColorDisplay(options));
+  manager.registerType(2, options => new TextDisplay({ ...options, window: new EventTarget() }));
+  manager.reset({ 3: 2, 7: 1 });
+  manager.layout({ width: 640, height: 300 });
+  const terminal = manager.display(3);
+  const overlay = manager.create(2, { dataOnly: true });
+  manager.install(0, overlay);
+  assert.equal(manager.text, overlay);
+  assert.throws(() => overlay.consoleInput, /data-only text/);
+  const source = readFileSync(new URL('../src/preview-page.js', import.meta.url), 'utf8');
+  const published = [], submitted = [];
+  const context = {
+    terminal, screen: { get text() { return manager.text; } },
+    configuration: { mode: 'development' }, state: 'debugger-input', generation: 1,
+    snapshot: null, lastError: null, audio: { state: () => 'blocked', setHidden() {} },
+    progress: {}, machine: null, previousPublication: '', post: value => published.push(value),
+    canvas: { focus() {} }, report: message => { throw new Error(message); },
+  };
+  const publish = source.slice(source.indexOf('function publish()'), source.indexOf('function sync()'));
+  const submit = source.slice(source.indexOf('function submit('), source.indexOf('function disposeVM()'));
+  try {
+    runInNewContext(publish + '\npublish();', context);
+    assert.equal(published[0].state.input, 'none');
+    Object.defineProperty(terminal, 'inputActive', { value: true, configurable: true });
+    terminal.submitHostLine = value => submitted.push(value);
+    runInNewContext(submit + '\nsubmit("(+ 1 2)");', context);
+    assert.deepEqual(submitted, ['(+ 1 2)']);
+    context.configuration.mode = 'production';
+    runInNewContext('publish();', context);
+    assert.equal(published.at(-1).state.audio, 'unavailable');
+    context.terminal = null;
+    runInNewContext('publish();', context);
+    assert.equal(published.at(-1).state.input, 'none');
+  } finally { terminal.consoleInput.dispose(); }
+});
 
 test('preview controller rejects retired documents and stale generation state', () => {
   const panel = Object.create(PreviewPanel.prototype);
