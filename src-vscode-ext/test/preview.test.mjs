@@ -36,7 +36,7 @@ test('preview reporting and debugger use the retained terminal with a foreground
     terminal, screen: { get text() { return manager.text; } },
     configuration: { mode: 'development' }, state: 'debugger-input', generation: 1,
     snapshot: null, lastError: null, audio: { state: () => 'blocked', setHidden() {} },
-    progress: {}, machine: null, previousPublication: '', post: value => published.push(value),
+    progress: {}, cacheStatus: null, machine: null, previousPublication: '', post: value => published.push(value),
     canvas: { focus() {} }, report: message => { throw new Error(message); },
   };
   const publish = source.slice(source.indexOf('function publish()'), source.indexOf('function sync()'));
@@ -76,6 +76,25 @@ test('preview controller rejects retired documents and stale generation state', 
   assert.equal(panel.instance, 'new');
 });
 
+test('review F-01 follow-up: cancellation bypasses invalid edited project configuration', async () => {
+  const panel = Object.create(PreviewPanel.prototype), dispatched = [], replies = [];
+  Object.assign(panel, { instance: 'current', generation: 3, cacheGeneration: 3,
+    cacheReady: true, activeVM: true, cachePending: 0, cacheOutstanding: new Set(),
+    cacheProject: () => { throw new Error('Invalid edited project'); },
+    log: message => { throw new Error(message); },
+    panel: { webview: { postMessage: message => replies.push(message) } },
+    cacheManager: {
+      request: async (...args) => { dispatched.push(args); return { result: true }; },
+      status: () => ({ enabled: true }),
+    } });
+  await panel.receiveCache({ type: 'cache', instance: 'current', generation: 3, id: 1,
+    body: { action: 'cancel', token: 'owned-token' } });
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0][1], 3);
+  assert.deepEqual({ ...dispatched[0][2] }, { action: 'cancel', token: 'owned-token' });
+  assert.equal(replies.length, 1); assert.equal(replies[0].error, undefined);
+});
+
 test('preview wire owns binary copies and rejects malformed/unbounded packets', () => {
   const value = { payload: new Uint8Array([0, 128, 255]), keys: new Int32Array([-1, 0]), clock: new BigInt64Array([42n]) };
   const copy = wire.decode(JSON.parse(wire.packet(value)));
@@ -84,6 +103,36 @@ test('preview wire owns binary copies and rejects malformed/unbounded packets', 
   assert.throws(() => wire.decode({ $wdosBytes: 'not base64' }), /Invalid/);
   assert.throws(() => wire.encode(new Uint8Array(4 * 1024 * 1024 + 1)), /4 MiB/);
   assert.throws(() => wire.decode(JSON.parse('{"__proto__":{}}')), /Invalid/);
+});
+
+test('native CDP helper refuses non-test profiles and mismatched loopback browser identities', async () => {
+  const { createServer } = await import('node:http');
+  const { execFile } = await import('node:child_process');
+  const folder = await temporaryDirectory('wdos-vscode-profile-');
+  const nonProfile = await temporaryDirectory('wdos-not-a-profile-');
+  const script = new URL('./integration/preview-cdp.mjs', import.meta.url).pathname;
+  const run = (profile = folder) => new Promise(resolve => execFile(process.execPath, [script, profile, 'cache-frame'],
+    { timeout: 5000 }, (error, stdout, stderr) => resolve({ error, stdout, stderr })));
+  const server = createServer((_, response) => {
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify({ webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/other' }));
+  });
+  try {
+    const rejected = await run(nonProfile);
+    assert.ok(rejected.error); assert.match(rejected.stderr, /requires a disposable test profile/);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    await fs.writeFile(resolve(folder, 'DevToolsActivePort'), port + '\nnot-a-browser-path\n');
+    let result = await run();
+    assert.ok(result.error); assert.match(result.stderr, /Missing isolated browser identity/);
+    await fs.writeFile(resolve(folder, 'DevToolsActivePort'), port + '\n/devtools/browser/test-browser\n');
+    result = await run();
+    assert.ok(result.error); assert.match(result.stderr, /does not match the disposable profile/);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(folder, { recursive: true, force: true });
+    await fs.rm(nonProfile, { recursive: true, force: true });
+  }
 });
 
 test('external compiled worker uses core Host through owned buffers, pauses and inspects without browser SAB', async () => {

@@ -1,0 +1,42 @@
+;; Optional generic cache acceptance workbench; loading is quiet.
+;; Run in a fresh development preview with previewCache.directory = "cache".
+(define (preview-cache-image name ink)
+  (let ((path (string-append "/home/cache/" name)) (image #f))
+    (guard (failure (#t #f))
+      (when (file-exists? path)
+        (set! image (load-image path))
+        (unless (and (= (image-width image) 512) (= (image-height image) 2048))
+          (release-image! image)
+          (set! image #f))))
+    (unless image
+      (set! image (make-image 512 2048 ink))
+      ;; Caching is optional; a settled refusal leaves the generated image usable.
+      (guard (failure (#t #f)) (save-image image path)))
+    image))
+
+(define (preview-cache-demo)
+  (unless (display-slot-unused? 0) (error "Preview cache demo needs unused layer 0"))
+  (with-input-events '(key)
+    (lambda ()
+      (let ((target #f) (opaque #f) (alpha #f))
+        (dynamic-wind
+          (lambda () #f)
+          (lambda ()
+            (set! opaque (preview-cache-image "opaque.png" (color 34 87 129 255)))
+            (set! alpha (preview-cache-image "alpha.png" (color 201 43 119 127)))
+            (set! target (make-display 'pixel))
+            (install-display! target 0)
+            (clear! target (color 0 0 0 255))
+            (draw-image target opaque 10 10 128 128)
+            (draw-image target alpha 160 10 128 128)
+            (console-flush)
+            (let loop ()
+              (let ((event (input-read-event 1000)))
+                (unless (and event (input-event-matches? event 'q '() 'down))
+                  (loop)))))
+          (lambda ()
+            (when target (uninstall-display! target) (release-display! target))
+            (when opaque (release-image! opaque))
+            (when alpha (release-image! alpha))))))))
+
+(when (main-module?) (preview-cache-demo))

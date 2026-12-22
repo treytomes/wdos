@@ -9,7 +9,8 @@ async function main() {
   fs.mkdirSync(root, { recursive: true });
   const folder = fs.mkdtempSync(path.join(root, 'wdos-vscode-'));
   const profile = fs.mkdtempSync(path.join(root, 'wdos-vscode-profile-'));
-  const preview = process.argv.includes('--preview');
+  const cacheOnly = process.argv.includes('--preview-cache');
+  const preview = process.argv.includes('--preview') || cacheOnly;
   const explorer = process.argv.includes('--explorer');
   const manifests = process.argv.includes('--manifests');
   const elizaPackage = process.argv.includes('--packaging-eliza');
@@ -41,14 +42,17 @@ async function main() {
       fs.appendFileSync(path.join(folder, 'nlp/eliza/init.lisp'), '\n; isolated extension workflow edit\n');
       fs.writeFileSync(path.join(folder, 'eliza.app.json'), JSON.stringify(manifest));
     }
-    await runTests({
+    const options = {
       version: '1.90.0',
       extensionDevelopmentPath: path.join(__dirname, '../..'),
-      extensionTestsPath: path.join(__dirname, notebooks ? 'notebook-suite.js' : preview ? 'preview-suite.js' : explorer ? 'explorer-suite.js' : manifests ? 'manifest-suite.js' : packaging ? 'packaging-suite.js' : publishing ? 'publisher-suite.js' : 'suite.js'),
+      extensionTestsPath: path.join(__dirname, cacheOnly ? 'cache-suite.js' : notebooks ? 'notebook-suite.js' : preview ? 'preview-suite.js' : explorer ? 'explorer-suite.js' : manifests ? 'manifest-suite.js' : packaging ? 'packaging-suite.js' : publishing ? 'publisher-suite.js' : 'suite.js'),
       extensionTestsEnv: { WDOS_TEST_PROFILE: profile, WDOS_TEST_NODE: process.execPath, WDOS_TEST_ELIZA_PACKAGE: elizaPackage ? '1' : '' },
       launchArgs: [folder, '--user-data-dir=' + profile, ...(preview ? ['--remote-debugging-port=0'] : []),
         '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--no-sandbox'],
-    });
+    };
+    await runTests(options);
+    if (preview) await runTests({ ...options, extensionTestsPath: path.join(__dirname, 'cache-suite.js'),
+      extensionTestsEnv: { ...options.extensionTestsEnv, WDOS_CACHE_RESTART: '1' } });
   } finally { fs.rmSync(folder, { recursive: true }); fs.rmSync(profile, { recursive: true }); }
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

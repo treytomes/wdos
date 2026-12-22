@@ -2,6 +2,7 @@
 // No evaluator, native filesystem authority or VS Code API is exposed to Lisp.
 const wire = require('./preview-wire');
 const { quotaMemory } = require('./memory-quota.mjs');
+const { PreviewCacheClient, cacheHomeProvider } = require('./preview-cache-client.mjs');
 const api = acquireVsCodeApi();
 const instance = document.body.dataset.instance;
 const canvas = document.getElementById('screen');
@@ -17,6 +18,7 @@ let lastError = null;
 let previousPublication = '';
 let progress = { frameTicks: 0, starts: 0, messages: 0, calls: 0, replies: 0, lastType: null, lastSyscall: null, lastReply: null };
 let receiveWorker, mirror, nextRequest = 0;
+let cacheStatus = null;
 const resourcesAbort = new AbortController();
 const pending = new Map();
 const post = message => api.postMessage(wire.encode({ ...message, instance }));
@@ -30,7 +32,7 @@ function publish() {
     input: terminal?.consoleInput.selection === 2 ? 'general' : terminal?.inputActive ? 'line' : 'none',
     debugger: snapshot?.level ?? 0, condition: snapshot?.condition, result: snapshot?.result, restarts: snapshot?.restarts ?? [], error: lastError,
     audio: configuration?.mode === 'production' ? 'unavailable' : audio?.state() ?? 'unavailable',
-    progress,
+    progress, cache: cacheStatus,
     machine: machine ? { status: machine.status, halted: machine.host.halted } : null,
     capabilities: { canvas: true, physicalKeys: true, nativeNetworking: false, personalInit: false, writableSource: false } };
   const signature = JSON.stringify(value);
@@ -76,6 +78,16 @@ function filesystem(operation, path) {
     post({ type: 'fs', generation, id, operation, path });
   });
 }
+function cacheRequest(body, prepare = false) {
+  if (pending.size >= 16) return Promise.reject(new Error('Preview cache queue is full'));
+  if (body?.bytes && (!(body.bytes instanceof Uint8Array) || body.bytes.length > 65536))
+    return Promise.reject(new Error('Preview cache chunk exceeds 64 KiB'));
+  return new Promise((resolve, reject) => {
+    const id = ++nextRequest;
+    pending.set(id, { resolve, reject, generation });
+    post({ type: prepare ? 'cache-prepare' : 'cache', generation, id, body });
+  });
+}
 const quote = value => '"' + Array.from(value, c => {
   const n = c.codePointAt(0);
   return c === '"' || c === '\\' ? '\\' + c : n < 32 ? '\\x' + n.toString(16) + ';' : c;
@@ -115,6 +127,11 @@ async function boot() {
   disposeVM(); const ticket = ++generation; snapshot = null; lastError = null; state = 'starting';
   progress = { frameTicks: 0, starts: 0, messages: 0, calls: 0, replies: 0, lastType: null, lastSyscall: null, lastReply: null };
   const m = modules;
+  const cache = await cacheRequest(undefined, true);
+  if (closed || generation !== ticket) return;
+  cacheStatus = cache.cache;
+  const cacheClient = cache.profile ? new PreviewCacheClient({ directory: cache.directory,
+    request: message => cacheRequest(message), current: () => !closed && generation === ticket }) : null;
   audio.setHidden(false);
   const atlas = await m.loadFontAtlas();
   const app = configuration.mode === 'production' ? await m.decodeAppBundle(configuration.bundle) : null;
@@ -138,7 +155,8 @@ async function boot() {
     const bridge = { stat: path => filesystem('stat', path), list: path => filesystem('list', path),
       read: path => filesystem('read', path), write: refuse, mkdir: refuse, remove: refuse };
     const entry = '/home' + (configuration.entry === '.' ? '' : '/' + configuration.entry);
-    const files = m.createRoot({ home: new m.HostProvider(bridge), audio: () => audio.backend(),
+    const home = cacheClient ? cacheHomeProvider(m.HostProvider, m.STATUS, m.OPEN, m.SEEK, cacheClient, bridge) : new m.HostProvider(bridge);
+    const files = m.createRoot({ home, audio: () => audio.backend(),
       toasts: () => screen.toasts?.backend() ?? null,
       seed: [...m.SEED_FILES, ...m.library,
         ...m.examples, ...m.sounds, ...m.utilities, ...m.games,
@@ -162,6 +180,10 @@ async function boot() {
     });
     const console = m.createConsole({ text: terminal, page: screen.page, kernel, vfs: files });
     machine = console.machine;
+    if (cacheClient) {
+      machine.host.bitmapFiles.policy = cacheClient.policy();
+      machine.host.bitmapFiles.codec = cacheClient.codec();
+    }
   }
   screen.start(); canvas.focus();
   const tick = () => {
@@ -178,7 +200,9 @@ async function boot() {
       if (configuration.mode === 'production' && terminal.consoleInput.selection === 2) state = 'running';
       else if (configuration.mode === 'production' && terminal.inputActive) state = 'application-input';
       else if (configuration.mode === 'development' && state === 'starting' && terminal.consoleInput.selection === 2) state = 'running';
-      status.textContent = configuration.mode + ' — ' + state + ' — ' + configuration.fingerprint.slice(0, 12);
+      status.textContent = configuration.mode + ' — ' + state + ' — ' + configuration.fingerprint.slice(0, 12) +
+        (cacheStatus?.enabled ? ` — cache ${cacheStatus.privateHits} hits / ${cacheStatus.commits} commits` :
+          cacheStatus ? ' — cache ' + cacheStatus.reason : '');
       publish();
       frame = requestAnimationFrame(tick);
     } catch (error) { state = 'failed'; report(error.message); audio.setHidden(true); publish(); }
@@ -261,10 +285,12 @@ window.addEventListener('message', event => {
       if (value.created) progress.created = true;
       if (value.online) progress.online = true;
     }
-    else if (value.type === 'fs-result') {
+    else if (value.type === 'cache-status') { cacheStatus = value.cache; publish(); }
+    else if (value.type === 'fs-result' || value.type === 'cache-result') {
       const wait = pending.get(value.id);
       if (!wait || wait.generation !== generation) return;
       clearTimeout(wait.timer); pending.delete(value.id);
+      if (value.cache) cacheStatus = value.cache;
       if (value.error) wait.reject(new Error(value.error)); else wait.resolve(value.result);
     }
   } catch (error) { report(error.message); }

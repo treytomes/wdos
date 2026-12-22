@@ -14,6 +14,7 @@ const { readToolchain } = require('./toolchain.mjs');
 const { ToolWatchers } = require('./tool-watchers');
 const { loadProject, inside } = require('./project');
 const { PreviewPanel } = require('./preview');
+const { PreviewCacheManager } = require('./preview-cache-manager.mjs');
 const { registerTestExplorer } = require('./test-explorer');
 const { benchmarkSummary } = require('./benchmark-evidence');
 const { PackageManager, packageSummary } = require('./package');
@@ -34,6 +35,11 @@ let testExplorer;
 let packageManager;
 let publisherManager;
 const previews = new Set();
+let previewCacheManager;
+function previewCache(context) {
+  return previewCacheManager ??= new PreviewCacheManager(
+    context.storageUri?.scheme === 'file' ? context.storageUri.fsPath : null);
+}
 const processes = new Set();
 const config = (uri) => vscode.workspace.getConfiguration('wdos', uri);
 const serverPath = () => context.asAbsolutePath('dist/server.mjs');
@@ -373,6 +379,7 @@ async function runPreview(options = {}) {
     throw new Error('Project configuration changed; choose the preview again');
   const preview = new PreviewPanel({ vscode, context, project, entry, mode, application,
     nodePath: config(vscode.Uri.file(project.workspace)).get('nodePath', 'node'), log,
+    cacheManager: previewCache(context), cacheProject: () => projectFor(vscode.Uri.file(project.workspace)),
     onDispose: value => previews.delete(value) });
   previews.add(preview);
   await preview.start();
@@ -453,7 +460,9 @@ async function previewBuiltPackage(name) {
     const preview = new PreviewPanel({ vscode, context, project: { ...project, workspace: record.directory, runtimeRoot: lease.runtime.directory },
       entry: path.join(project.sourceRoot, application.entry), mode: 'production', application,
       column: vscode.ViewColumn.Two,
-      nodePath: config(vscode.Uri.file(project.workspace)).get('nodePath', 'node'), log, onDispose: value => previews.delete(value) });
+      nodePath: config(vscode.Uri.file(project.workspace)).get('nodePath', 'node'), log,
+      cacheManager: previewCache(context), cacheProject: () => project,
+      onDispose: value => previews.delete(value) });
     previews.add(preview); await preview.start();
     return { state: preview.state, bundle: application.bundle };
   } finally { await lease.release(); }
@@ -876,7 +885,8 @@ function activate(extensionContext) {
     evaluatePreview,
     abortPreview: () => restartPreviewComputation('abort'),
     continuePreview: () => restartPreviewComputation('continue'),
-    previewStatus: () => selectedPreview()?.state || { state: 'closed' },
+    previewStatus: () => selectedPreview()?.status() || { state: 'closed' },
+    clearPreviewCache: () => selectedPreview()?.clearCache() || { cleared: false, reason: 'not-configured' },
     closePreview: () => selectedPreview()?.dispose(),
     refreshTests: () => testExplorer.refresh(),
     testStatus: () => testExplorer.status(),
@@ -932,6 +942,7 @@ async function deactivate() {
   await publisherManager?.dispose();
   await testExplorer?.dispose();
   await Promise.all([...previews].map(preview => preview.dispose()));
+  await previewCacheManager?.close(); previewCacheManager = undefined;
   await packageManager?.dispose();
   toolWatchers?.dispose();
   repl?.pty.close();

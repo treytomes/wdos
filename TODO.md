@@ -7,6 +7,8 @@ Desktop-specific work remains in [TODO-TAURI.md](TODO-TAURI.md).
 Related roadmaps: [console editor](docs/editor-roadmap.md),
 [VS Code workbench](TODO-EXT.md) and [desktop/PWA](TODO-TAURI.md).
 
+Tracked verification blocker: [generic VS Code debugger integration timeout #5](https://github.com/treytomes/wdos/issues/5).
+
 The current system is cog-lisp in a compiled worker, with a reference evaluator,
 a case-sensitive restricted VFS, a CP4378×12 console and eight graphics layers.
 Console3 is protected; graphics/input/audio resources are transient and require
