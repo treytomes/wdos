@@ -87,6 +87,11 @@
   Protected `debugger_snapshot` uses worker-local read_line stop=-7; it never
   resets suspended frames or evaluates user printers. File contexts are not a
   call stack. Do not advertise source stepping/breakpoints or lexical locals.
+- A generic integration timeout after “debugger” can be the following macro
+  hover, not DAP. File-watch invalidation can cancel analysis during Runtime boot;
+  its prompt-wait loop must check `closed`, or cancellation retains the ten-second
+  boot deadline and hides behind the five-second provider check. Issue #5's
+  regression cancels an actual booting VM; keep native probe labels and limits.
 - `npm run test:package` checks the bundled MCP launcher and debugger after a
   bundle/package build. `vscode-v<version>` tags publish a VSIX release asset;
   ordinary builds only upload artifacts, never publish to the Marketplace.

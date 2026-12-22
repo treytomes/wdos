@@ -162,7 +162,8 @@ export class Runtime {
       }
     }, 16);
     const start = Date.now();
-    while (!this.accept && this.machine.status === 'running' && Date.now() - start < timeout) await sleep(5);
+    while (!this.closed && !this.accept && this.machine.status === 'running' && Date.now() - start < timeout) await sleep(5);
+    if (this.closed) throw new Error('wdos boot cancelled');
     if (!this.accept) {
       await this.close();
       throw new Error('wdos could not boot: ' + this.output.slice(-2000));

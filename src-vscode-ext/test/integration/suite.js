@@ -11,19 +11,19 @@ async function bounded(promise, label) {
   })]); }
   finally { clearTimeout(timer); }
 }
-async function until(probe) {
+async function until(probe, label = 'VS Code integration') {
   const deadline = Date.now() + 20000;
   for (let n = 0; n < 100 && Date.now() < deadline; n++) {
     let timer;
     try {
       const value = await Promise.race([probe(), new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('VS Code provider did not answer within 5 seconds')), 5000);
+        timer = setTimeout(() => reject(new Error(label + ': VS Code provider did not answer within 5 seconds')), 5000);
       })]);
       if (value) return;
     } finally { clearTimeout(timer); }
     await sleep(100);
   }
-  throw new Error('VS Code integration timed out');
+  throw new Error(label + ' timed out');
 }
 async function run() {
   const folder = vscode.workspace.workspaceFolders[0].uri.fsPath;
@@ -71,6 +71,20 @@ async function run() {
   repl.dispose(); // Validate the debugger in a fresh execution host, not alongside a retained PTY VM.
   const debugPath = path.join(folder, 'debug.lisp');
   fs.writeFileSync(debugPath, '(define answer 42)\n(error "integration break")');
+  const debugReplies = new Set();
+  const debugTracker = vscode.debug.registerDebugAdapterTrackerFactory('wdos', {
+    createDebugAdapterTracker() {
+      return {
+        onDidSendMessage(message) {
+          if (message.type === 'response' && message.success
+              && ['launch', 'configurationDone', 'stackTrace', 'evaluate', 'wdos/invokeRestart', 'disconnect'].includes(message.command))
+            debugReplies.add(message.command);
+        },
+        onError(error) { console.log('DAP error', error.message); },
+        onExit(code, signal) { console.log('DAP exit', code, signal); },
+      };
+    },
+  });
   assert.ok(await vscode.debug.startDebugging(vscode.workspace.workspaceFolders[0], {
     type: 'wdos', request: 'launch', name: 'wdos integration', program: debugPath,
   }));
@@ -82,13 +96,18 @@ async function run() {
   const session = vscode.debug.activeDebugSession;
   assert.equal((await session.customRequest('evaluate', { expression: '(+ answer 1)', context: 'repl' })).result, '43');
   await session.customRequest('wdos/invokeRestart', { name: 'abort' });
-  await until(async () => !vscode.debug.activeDebugSession);
+  await until(async () => !vscode.debug.activeDebugSession, 'debugger termination');
+  debugTracker.dispose();
+  for (const command of ['launch', 'configurationDone', 'stackTrace', 'evaluate', 'wdos/invokeRestart', 'disconnect'])
+    assert.ok(debugReplies.has(command), 'successful DAP ' + command + ' response');
+  console.log('wdos integration: debugger completed; six DAP responses verified');
   const macroPath = path.join(folder, 'macro.lisp');
   fs.writeFileSync(macroPath, '(define-syntax twice (syntax-rules () ((_ e) (+ e e))))\n(twice 3)\n');
   const macro = await vscode.workspace.openTextDocument(macroPath);
+  console.log('wdos integration: macro hover');
   const editor = await vscode.window.showTextDocument(macro);
   editor.selection = new vscode.Selection(1, 3, 1, 3);
-  await until(async () => (await vscode.commands.executeCommand('vscode.executeHoverProvider', macro.uri, new vscode.Position(1, 3)))?.length > 0);
+  await until(async () => (await vscode.commands.executeCommand('vscode.executeHoverProvider', macro.uri, new vscode.Position(1, 3)))?.length > 0, 'macro hover');
   await vscode.commands.executeCommand('wdos.expandMacro');
   assert.ok(vscode.window.visibleTextEditors.some((item) => item.document.isUntitled && item.document.getText().includes('(+ 3 3)')));
   const badPath = path.join(folder, 'bad.lisp');

@@ -17,6 +17,32 @@ test('compiled runtime persists definitions, returns exact values and supports c
     assert.match((await runtime.evaluate('(set-console-cell! 0 0 219 color:green) (car (console-cell 0 0))')).output, /219/);
   } finally { await runtime.close(); }
 });
+test('#5: closing a booting runtime settles without waiting for its boot deadline', async () => {
+  const runtime = new Runtime();
+  const booting = runtime.boot(2000);
+  // Observe rejection immediately so the cancellation check cannot create an
+  // unhandled rejection. Cancel after the real VM exists, before its first tick.
+  let bootSettled = false;
+  const result = booting.then(() => ({ ok: true }), error => ({ error }))
+    .then(value => { bootSettled = true; return value; });
+  let timer;
+  try {
+    const deadline = Date.now() + 5000;
+    while (!runtime.machine && !runtime.closed && !bootSettled && Date.now() < deadline)
+      await new Promise(done => setImmediate(done));
+    assert.ok(runtime.machine, 'real VM exists before cancellation');
+    assert.equal(runtime.accept, null);
+    const closing = runtime.close();
+    const settled = await Promise.race([result, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('cancelled boot retained its deadline')), 1000);
+    })]);
+    assert.match(settled.error?.message ?? '', /cancelled|stopped/);
+    await closing;
+    assert.equal(runtime.workers.length, 0);
+    assert.equal(runtime.current, null);
+    assert.equal(runtime.accept, null);
+  } finally { clearTimeout(timer); await runtime.close(); await result; }
+});
 test('Run File uses entry guards, sibling imports and writable scoped /home', async () => {
   const folder = await temporaryDirectory('wdos-ext-run-');
   await fs.writeFile(resolve(folder, 'util.lisp'), '(define (twice x) (* 2 x))');
