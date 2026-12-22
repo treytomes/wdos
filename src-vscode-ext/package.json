@@ -65,6 +65,7 @@
       { "command": "wdos.abortPreview", "title": "Abort Preview Computation", "category": "wdos" },
       { "command": "wdos.continuePreview", "title": "Continue Preview Computation", "category": "wdos" },
       { "command": "wdos.previewStatus", "title": "Show wdos Preview State", "category": "wdos" },
+      { "command": "wdos.clearPreviewCache", "title": "Clear Private Preview PNG Cache", "category": "wdos" },
       { "command": "wdos.closePreview", "title": "Close wdos Preview", "category": "wdos" },
       { "command": "wdos.refreshTests", "title": "Refresh Configured Test Suites", "category": "wdos" },
       { "command": "wdos.testStatus", "title": "Show Configured Test Run Records", "category": "wdos" },
@@ -114,7 +115,7 @@
   },
   "scripts": {
     "generate": "node scripts/generate.mjs",
-     "test": "node --test test/notebook.test.mjs test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs test/features.test.mjs test/hardening.test.mjs test/project.test.mjs test/preview.test.mjs test/test-explorer.test.mjs test/application-manifest.test.mjs test/acceptance-staging.test.mjs test/application-packaging.test.mjs test/publisher.test.mjs",
+     "test": "node --test test/notebook.test.mjs test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs test/features.test.mjs test/hardening.test.mjs test/project.test.mjs test/preview.test.mjs test/preview-cache.test.mjs test/test-explorer.test.mjs test/application-manifest.test.mjs test/acceptance-staging.test.mjs test/application-packaging.test.mjs test/publisher.test.mjs",
     "test:vscode": "npm run bundle && node test/integration/run.js",
     "test:preview": "npm run bundle && node test/integration/run.js --preview",
     "test:explorer": "npm run bundle && node test/integration/run.js --explorer",

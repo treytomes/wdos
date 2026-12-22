@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const { cacheConfiguration } = require('./preview-cache-config.js');
 const PROJECT_FILE = 'wdos.project.json';
 const PROFILES = Object.freeze({
   interactive: Object.freeze({ initialization: 'home', writableHome: true, lifetime: 'persistent', mount: '/home', debugger: true }),
@@ -37,8 +38,9 @@ function matchPattern(name, pattern) {
   return new RegExp('^' + expression + '$').test(name);
 }
 function normalizeProject(input, workspace, fallbackRuntime) {
-  fields(input, ['format', 'sourceRoot', 'runtimeRoot', 'applications', 'testRunners', 'testSuites', 'benchmarks', 'packages', 'publishers', 'inventory'], 'project');
+  fields(input, ['format', 'sourceRoot', 'runtimeRoot', 'applications', 'testRunners', 'testSuites', 'benchmarks', 'packages', 'publishers', 'inventory', 'previewCache'], 'project');
   if (input.format !== 1) throw new Error('wdos project format must be 1');
+  const previewCache = cacheConfiguration(input.previewCache);
   workspace = path.resolve(workspace);
   const sourceRoot = path.resolve(workspace, relativeName(input.sourceRoot === undefined ? '.' : input.sourceRoot, 'sourceRoot', true));
   if (!inside(workspace, sourceRoot)) throw new Error('sourceRoot escapes the workspace');
@@ -200,7 +202,7 @@ function normalizeProject(input, workspace, fallbackRuntime) {
       throw new Error('Publisher wait must be boolean; timeout must be 1000..900000 ms');
     return { name: entry.name, runner, package: entry.package, repository: entry.repository, appName, slug, wait, timeoutMs };
   });
-  return { format: 1, workspace, sourceRoot, runtimeRoot, applications,
+  return { format: 1, workspace, sourceRoot, runtimeRoot, applications, previewCache,
     testSuites, benchmarks, packages, publishers,
     testRunners: testRunners.map(file => relativeName(file, 'test runner')), inventory: roles,
     configured: true, fingerprint: createHash('sha256').update(JSON.stringify(input)).digest('hex') };

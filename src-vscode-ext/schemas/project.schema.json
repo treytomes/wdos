@@ -8,6 +8,14 @@
     "format": { "const": 1 },
     "sourceRoot": { "type": "string", "default": ".", "description": "Workspace-relative root mounted as /home for interactive/clean runs." },
     "runtimeRoot": { "type": "string", "description": "Explicit trusted runtime checkout, relative to workspace or absolute. Defaults to wdos.runtimeRoot/bundled runtime." },
+    "previewCache": {
+      "type": "object", "additionalProperties": false, "required": ["directory"],
+      "description": "Trusted development preview's private disposable PNG cache. Source stays read-only. Omission preserves ordinary codecs; opt-in selects a 4 MiB PNG profile even when private storage is unavailable.",
+      "properties": {
+        "directory": { "type": "string", "minLength": 1, "maxLength": 256, "description": "Canonical source-relative virtual directory: at most eight components/64 UTF-8 bytes each. No traversal, device names or platform-reserved components; validated by the host." },
+        "maxBytes": { "type": "integer", "minimum": 1048576, "maximum": 67108864, "default": 33554432 }
+      }
+    },
     "applications": {
       "type": "array", "maxItems": 64,
       "items": {

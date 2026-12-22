@@ -105,6 +105,7 @@ async function run() {
   const folder = vscode.workspace.workspaceFolders[0].uri.fsPath;
   const extension = vscode.extensions.getExtension('treytomes.wdos');
   await extension.activate();
+  await require('./cache-suite.js').run();
   await runOverlayRegression();
   const file = path.join(folder, 'preview.lisp');
   fs.writeFileSync(path.join(folder, 'init.lisp'), '(error "preview must not load personal init")');

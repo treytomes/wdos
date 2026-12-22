@@ -1252,14 +1252,19 @@ export class Host {
     return this._join(key, entry => {
       if (this._graphics.call(10, new Uint8Array()) < 0) return STATUS.invalid;
       try {
-        const started = this.bitmapFiles.begin(op, target, path);
-        entry.deliver = status => {
-          if (status > 0) {
-            view.setUint32(8, this.bitmapFiles.accept(started.transaction), true);
-            this._memory.writeBytes(address, packet);
-          }
+        /** @param {ReturnType<BitmapFiles['begin']>} started */
+        const run = started => {
+          entry.deliver = status => {
+            if (status > 0) {
+              view.setUint32(8, this.bitmapFiles.accept(started.transaction), true);
+              this._memory.writeBytes(address, packet);
+            }
+          };
+          return started.work.then(status => status < 0 ? status : packet.length);
         };
-        return started.work.then(status => status < 0 ? status : packet.length);
+        return this.bitmapFiles.policy
+          ? this.bitmapFiles.beginAdmitted(op, target, path).then(run, () => STATUS.invalid)
+          : run(this.bitmapFiles.begin(op, target, path));
       } catch { return STATUS.invalid; }
     });
   }

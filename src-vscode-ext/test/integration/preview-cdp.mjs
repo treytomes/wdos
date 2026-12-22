@@ -63,6 +63,10 @@ try {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, text, windowsVirtualKeyCode }, owner.sessionId);
     await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode }, owner.sessionId);
     console.log(JSON.stringify({ dispatched: key }));
+  } else if (action === 'cache-frame') {
+    const response = await call('Runtime.evaluate', { contextId: owner.context.id, returnByValue: true, awaitPromise: true,
+      expression: `(async()=>{const c=document.getElementById("screen");const ctx=c.getContext("2d");const data=ctx.getImageData(0,0,c.width,c.height).data;const hash=await crypto.subtle.digest("SHA-256",data);const b=c.getBoundingClientRect();const pixel=ctx.getImageData(Math.floor(20*c.width/b.width),Math.floor(20*c.height/b.height),1,1).data;return {width:c.width,height:c.height,pixel:Array.from(pixel),sha256:Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,"0")).join("")}})()` }, owner.sessionId);
+    console.log(JSON.stringify(response.result.value));
   } else {
     const response = await call('Runtime.evaluate', { contextId: owner.context.id, returnByValue: true,
       expression: `(()=>{const c=document.getElementById("screen");const b=c.getBoundingClientRect();const p=c.getContext("2d").getImageData(Math.floor(20*c.width/b.width),Math.floor(20*c.height/b.height),1,1).data;return {width:c.width,height:c.height,pixel:Array.from(p)}})()` }, owner.sessionId);

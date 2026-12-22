@@ -36,7 +36,7 @@ test('preview reporting and debugger use the retained terminal with a foreground
     terminal, screen: { get text() { return manager.text; } },
     configuration: { mode: 'development' }, state: 'debugger-input', generation: 1,
     snapshot: null, lastError: null, audio: { state: () => 'blocked', setHidden() {} },
-    progress: {}, machine: null, previousPublication: '', post: value => published.push(value),
+    progress: {}, cacheStatus: null, machine: null, previousPublication: '', post: value => published.push(value),
     canvas: { focus() {} }, report: message => { throw new Error(message); },
   };
   const publish = source.slice(source.indexOf('function publish()'), source.indexOf('function sync()'));
@@ -74,6 +74,25 @@ test('preview controller rejects retired documents and stale generation state', 
   panel.expectedInstance = null;
   panel.receive({ type: 'ready', instance: 'new' });
   assert.equal(panel.instance, 'new');
+});
+
+test('review F-01 follow-up: cancellation bypasses invalid edited project configuration', async () => {
+  const panel = Object.create(PreviewPanel.prototype), dispatched = [], replies = [];
+  Object.assign(panel, { instance: 'current', generation: 3, cacheGeneration: 3,
+    cacheReady: true, activeVM: true, cachePending: 0, cacheOutstanding: new Set(),
+    cacheProject: () => { throw new Error('Invalid edited project'); },
+    log: message => { throw new Error(message); },
+    panel: { webview: { postMessage: message => replies.push(message) } },
+    cacheManager: {
+      request: async (...args) => { dispatched.push(args); return { result: true }; },
+      status: () => ({ enabled: true }),
+    } });
+  await panel.receiveCache({ type: 'cache', instance: 'current', generation: 3, id: 1,
+    body: { action: 'cancel', token: 'owned-token' } });
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0][1], 3);
+  assert.deepEqual({ ...dispatched[0][2] }, { action: 'cancel', token: 'owned-token' });
+  assert.equal(replies.length, 1); assert.equal(replies[0].error, undefined);
 });
 
 test('preview wire owns binary copies and rejects malformed/unbounded packets', () => {

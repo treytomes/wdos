@@ -62,9 +62,17 @@ async function main() {
     fs.cpSync(path.join(repository, 'docs/manual'), path.join(stage, 'manual'), { recursive: true });
     const checkedMetadata = cp.spawnSync(process.execPath, [path.join(root, 'scripts/generate.mjs'), '--check'], { cwd: root, encoding: 'utf8' });
     if (checkedMetadata.error || checkedMetadata.status !== 0) throw new Error('Documentation changed while packaging; retry the build.');
-    for (const name of ['notebook-images.mjs', 'notebook-server.mjs', 'notebook-session.mjs', 'notebook-format.js', 'package-server.mjs', 'package-analysis.mjs', 'test-runner.cjs', 'preview-server.mjs', 'preview-wire.js', 'project.js', 'project-execution.mjs', 'runtime.mjs', 'node-worker.mjs', 'language.mjs', 'semantics.mjs', 'server.mjs', 'debug-session.mjs', 'debug-server.mjs', 'source-worker.mjs', 'source-pool.mjs', 'analysis-queue.mjs', 'toolchain.mjs', 'memory-quota.mjs', 'builtins.js'])
+    for (const name of ['notebook-images.mjs', 'notebook-server.mjs', 'notebook-session.mjs', 'notebook-format.js', 'package-server.mjs', 'package-analysis.mjs', 'test-runner.cjs', 'preview-server.mjs', 'preview-wire.js', 'preview-cache-config.js', 'preview-cache-admission.mjs', 'preview-cache-store.mjs', 'preview-cache-codec.mjs', 'project.js', 'project-execution.mjs', 'runtime.mjs', 'node-worker.mjs', 'language.mjs', 'semantics.mjs', 'server.mjs', 'debug-session.mjs', 'debug-server.mjs', 'source-worker.mjs', 'source-pool.mjs', 'analysis-queue.mjs', 'toolchain.mjs', 'memory-quota.mjs', 'builtins.js'])
       fs.copyFileSync(path.join(root, 'src', name), path.join(dist, name));
     // Shared Node helpers live in the verified runtime tree in a package.
+    fs.copyFileSync(path.join(root, 'src/preview-cache-routing.mjs'), path.join(dist, 'preview-cache-routing.mjs'));
+    const managerFile = path.join(dist, 'preview-cache-manager.mjs');
+    fs.writeFileSync(managerFile, fs.readFileSync(path.join(root, 'src/preview-cache-manager.mjs'), 'utf8')
+      .replace('../../src/node/disk.mjs', '../runtime/src/node/disk.mjs'));
+    for (const name of ['preview-cache-store.mjs', 'preview-cache-codec.mjs']) {
+      const file = path.join(dist, name);
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('../../src/os/png.js', '../runtime/src/os/png.js'));
+    }
     const hostFile = path.join(dist, 'runtime.mjs');
     fs.writeFileSync(hostFile, fs.readFileSync(hostFile, 'utf8')
       .replace('../../src/node/disk.mjs', '../runtime/src/node/disk.mjs')
