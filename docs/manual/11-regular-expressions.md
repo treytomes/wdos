@@ -44,6 +44,9 @@ from what it finds uses `rx`; a person who knows the text form writes that.
 | `(regexp text)` | The compiled pattern for a pattern written as text |
 | `(rx form ...)` | The compiled pattern for a pattern written as data |
 | `(regexp-compile tree)` | The compiled pattern for a pattern tree, as either reader builds it |
+| `(regexp-preflight source [limits])` | Validate text or quoted `rx` forms and return metadata without compiling |
+| `(regexp-bounded source [limits])` | Preflight the declaration,then compile an ordinary pattern |
+| `(regexp-metadata re)` | Copied capture count,names and instruction count; no matching |
 | `(regexp? x)` | `#t` if `x` is a compiled pattern |
 | `(regexp->string re)` | The pattern's text, which `regexp` reads back |
 | `(regexp-quote text)` | `text` as a pattern that matches only that text |
@@ -164,6 +167,52 @@ match knows the group is there and that it matched nothing. A match prints as
 
 Indexes count characters, as `string-ref` does, so a match that starts on `λ`
 answers the index of `λ` and not of its first byte.
+
+## Bounded authored patterns
+
+When a program installs patterns supplied as declarations,use the opt-in bounded
+API. `source` is pattern text or a proper list of quoted `rx` forms; these forms
+are pattern data,not executed Lisp.
+
+```lisp
+> (define greeting (regexp-bounded "\\A(?<greeting>hi|hello|howdy)\\z"))
+> (cdr (assq 'names (regexp-metadata greeting)))
+((greeting . 1))
+> (regexp-matches? greeting "hello")
+#t
+> (regexp-matches? (regexp-bounded '((seq bos (alt "hi" "hello" "howdy") eos))) "howdy")
+#t
+```
+
+`regexp-preflight` returns a fresh alist with `captures`, `names`,
+`instructions`,semantic tree `depth`, `source-scalars` and `source-nodes`.
+It parses and validates,but does not emit a program. Named reply references can
+therefore be checked before installation,without inspecting private records.
+`regexp-metadata` queries a compiled pattern without rematching or recompiling it.
+
+Default budgets are2048 source scalars,4096 source nodes,depth32,4096 expanded
+instructions and32 captures. A partial limits alist overrides them:
+
+```lisp
+> (regexp-matches? (regexp-bounded "a" '((instructions . 2) (captures . 0))) "a")
+#t
+```
+
+Source/node/instruction maxima are65536,depth64 and captures256. Limits must be
+exact integers; source scalars/captures may be zero,the others must be positive.
+Unknown/duplicate keys and malformed or cyclic data refuse. Text is one source
+node; data counts list cells,empty-list tails and values. Data scalars include
+string characters,symbol spellings and character values. Source,reader and
+semantic-tree depth are checked separately.
+
+Nested counted repetitions are accounted for before expanding them:
+`(?:a{1000}){1000}` exceeds the default instruction budget even though each repeat
+is within1000. Neither rejected bounded compilation nor preflight acquires an
+instruction emitter. Existing `regexp`, `rx` and `regexp-compile` are unchanged.
+
+These budgets bound declarations and compilation,not match latency or engine
+memory. A caller must still limit input length,the number of patterns and their
+aggregate cost. Compile accepted hot patterns once,not at every turn or paint.
 
 ## What a pattern cannot do
 

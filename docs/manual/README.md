@@ -81,6 +81,9 @@ there too.
     from an editor read as list data: the subset, the normalized document,
     refusals and the sample drawings in `/usr/images`; optional strict Tiled
     TMX/TSX map data and an explicit F6 example.
+21. [Shared data and math](21-shared-data-and-math.md): bounded UTF-8/file input,
+    generic dotenv, data-only `.sexp` and GRFON, explicit-state random numbers,
+    vector math, CP437 tables and incremental SHA-256.
 
 ## Conventions
 

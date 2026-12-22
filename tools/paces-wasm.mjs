@@ -525,7 +525,7 @@ group('compiler / the regex suite');
  * compiled runtime runs every one of them, so a check that stops early fails
  * here rather than passing quietly.
  */
-const REGEX_CHECKS = 779;
+const REGEX_CHECKS = 884;
 
 // tests/regex/ is wdos's own suite for lib/regex.lisp. The reference evaluator
 // runs the runner through the suite harness; the compiled REPL loads the same
