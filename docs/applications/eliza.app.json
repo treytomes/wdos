@@ -17,6 +17,8 @@
     "nlp/eliza/core/validation.lisp",
     "nlp/eliza/core/matcher.lisp",
     "nlp/eliza/core/profile.lisp",
+    "nlp/eliza/core/data.lisp",
+    "nlp/eliza/core/categories.lisp",
     "nlp/eliza/profiles/workshop.lisp",
     "nlp/eliza/profiles/doctor.lisp",
     "nlp/eliza/profiles/patterns.lisp",
