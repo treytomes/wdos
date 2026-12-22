@@ -44,8 +44,8 @@ async function run() {
             (set-display-mode! 0 'off))))))`);
   const hash = name => crypto.createHash('sha256').update(fs.readFileSync(path.join(folder, name))).digest('hex');
   const before = Object.fromEntries(['wdos.project.json', 'private-cache-fixture.lisp'].map(name => [name, hash(name)]));
-  const inspect = () => new Promise((resolve, reject) => cp.execFile(process.env.WDOS_TEST_NODE,
-    [path.join(__dirname, 'preview-cdp.mjs'), process.env.WDOS_TEST_PROFILE, 'cache-frame'], { timeout: 15000 },
+  const inspect = (action = 'cache-frame') => new Promise((resolve, reject) => cp.execFile(process.env.WDOS_TEST_NODE,
+    [path.join(__dirname, 'preview-cdp.mjs'), process.env.WDOS_TEST_PROFILE, action], { timeout: action === 'cache-admission' ? 75000 : 15000 },
     (error, stdout, stderr) => error ? reject(new Error(stderr || error.message)) : resolve(JSON.parse(stdout))));
   async function ready(warm) {
     let last;
@@ -58,7 +58,8 @@ async function run() {
     }, 'private PNG ' + (warm ? 'warm' : 'cold') + ' preview').catch(e => { throw new Error(e.message + ': ' + JSON.stringify(last)); });
     const frame = await until(async () => {
       const value = await inspect();
-      return value && JSON.stringify(value.pixel) === '[34,87,129,255]' && value;
+      return value && JSON.stringify(value.pixel) === '[34,87,129,255]' &&
+        JSON.stringify(value.alpha) === '[100,21,59,255]' && value;
     }, 'private PNG native frame', 30000);
     return { state, frame };
   }
@@ -72,12 +73,30 @@ async function run() {
       await vscode.commands.executeCommand('wdos.closePreview');
       await vscode.commands.executeCommand('wdos.runPreview', { file });
       const reopened = await ready(true);
-      assert.deepEqual(reopened.frame, first.frame, 'exact opaque/translucent complete composed frame equality');
+      assert.deepEqual(reopened.frame, first.frame,
+        'exact opaque/translucent complete composed frame equality: ' + JSON.stringify({ cold: first.frame, warm: reopened.frame }));
       await vscode.commands.executeCommand('wdos.restartPreview');
       const restarted = await ready(true);
       assert.ok(restarted.state.generation > reopened.state.generation);
       assert.deepEqual(restarted.frame, first.frame);
     } else assert.deepEqual(first.frame, JSON.parse(fs.readFileSync(path.join(folder, '.native-cache-frame.json'), 'utf8')));
+    if (!processRestart) {
+      // Positive source read and pre-buffer size refusal; neither is a private
+      // cache seed used to establish the cold/warm persistence checks above.
+      const { encodePng } = await import(require('node:url').pathToFileURL(path.resolve(__dirname, '../../../src/os/png.js')).href);
+      fs.writeFileSync(path.join(folder, 'native-source.png'), encodePng({ width: 8, height: 8, data: new Uint8ClampedArray(256) }));
+      fs.writeFileSync(path.join(folder, 'native-oversized.png'), Buffer.alloc(4 * 1024 * 1024 + 1));
+      const sourceHashes = Object.fromEntries(['native-source.png', 'native-oversized.png'].map(name => [name, hash(name)]));
+      const probe = await inspect('cache-admission');
+      assert.equal(probe.nativeBroker, true);
+      assert.equal(probe.thirdSourceBytes, 0);
+      assert.equal(probe.unacceptedChargesRetained, true);
+      assert.equal(probe.oversizedSourceGrant, 1);
+      for (const [name, value] of Object.entries(sourceHashes)) assert.equal(hash(name), value);
+      assert.equal(fs.existsSync(path.join(folder, 'new-source.lisp')), false);
+      console.log('Native cache/source/tmp admission and cancelled-charge probe: ' + JSON.stringify(probe));
+      fs.writeFileSync(path.join(folder, '.native-cache-admission.json'), JSON.stringify(probe));
+    }
     assert.equal(fs.existsSync(path.join(folder, 'cache')), false, 'no physical source cache directory');
     for (const [name, value] of Object.entries(before)) assert.equal(hash(name), value);
     console.log('Private PNG cache: ' + (processRestart ? 'process-restart warm' : 'generated cold/panel reopen/generation restart') +

@@ -214,8 +214,24 @@ class PreviewPanel {
     this.disposed = true; this.activeVM = false;
     this.lines?.close(); this.child?.stdin.end(); this.child?.kill();
     this.onDispose?.(this);
-    this.closing = this.stopCache().then(() => this.snapshot
-      ? fsp.rm(this.snapshot.directory, { recursive: true, force: true }) : undefined);
+    this.cacheReady = false;
+    this.closing = (async () => {
+      // Cancel immediately, then await preparation as well as actual cleanup.
+      // stopCache() is unsuitable here because it deliberately swallows faults
+      // for live preview status; a swallowed drain is not proof of release.
+      const stopping = this.cacheManager?.stop(this, this.cacheGeneration);
+      // Observe an early rejection while a pending preparation still drains.
+      const drained = stopping?.then(() => null, error => error);
+      try {
+        await this.cacheSession?.catch(error => this.log(error.message));
+        const failure = await drained;
+        if (failure) throw failure;
+        await this.cacheManager?.forget(this, this.cacheGeneration);
+      } catch (error) { this.log(error.message); }
+      finally {
+        if (this.snapshot) await fsp.rm(this.snapshot.directory, { recursive: true, force: true });
+      }
+    })();
     this.panel.dispose();
     return this.closing;
   }

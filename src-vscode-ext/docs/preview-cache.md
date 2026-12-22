@@ -58,6 +58,11 @@ substituted image is not authenticated as the correct recipe: the application
 must check its own expected dimensions and version/input key. Storage is trusted,
 disposable acceleration, not a provenance oracle.
 
+Panel disposal cancels immediately, awaits pending cache preparation and owned
+cleanup, then releases the manager's panel/session reference. A failed drain
+retains its cleanup record and admission for explicit retry rather than leaking
+every successfully disposed panel or forgetting uncertain native resources.
+
 Only successful atomic replacement publishes a staged PNG. Ordinary dirty close
 is not a publication signal. Later cancellation cannot roll back a replacement
 already issued; ordered clear/remove waits for it and then removes the result.
@@ -84,9 +89,15 @@ application images and GC-retained dead locals are outside this reservation.
 | Recovery | one bounded input/decoder, using the same temporary authority, before issuing cache leases |
 
 The conservative publication envelope is `7E + F + 4P` (50,335,744 bytes);
-the input envelope is no larger. Reserve a further **2 MiB** for concurrent
-64 KiB chunks, owned wire copies, base64 strings counted at two bytes/code unit,
-JSON envelopes, bounded Huffman tables and operation metadata. The resulting
+the input envelope is no larger. Reserve a further **2 MiB** for explicit
+transport/metadata backing per transaction. For one acknowledged 64 KiB chunk,
+conservatively count twelve 64 KiB binary copies plus four two-byte/code-unit
+base64/JSON strings (each <=174,768 bytes), sixteen 1 KiB descriptors, 64 KiB
+of bounded Huffman/control metadata and 32 KiB of envelopes: <=1,600,192 bytes.
+This covers either direction and a small cancellation/acknowledgement overlap,
+not two independently outstanding payloads; the protocol permits only one.
+These are source-audited allowances, not measured peak live-copy counts or
+engine-internal IPC allocations. The resulting
 source-audited envelope is below 64 MiB, even conservatively retaining the
 preceding encoder hash table/filtered buffer through publication.
 
@@ -94,21 +105,35 @@ Cache and matching-parent source PNG messages are chunked. Ordinary source
 imports still use the existing filesystem transport and are not PNG
 transactions. `/tmp` uses the existing 4 MiB/file, 8 MiB combined logical
 memory-provider quota, not a backing-capacity quota. A 4 MiB file can retain
-6 MiB geometric backing; growth temporarily overlaps old and new arrays.
-Account up to **10 MiB** for one growing transaction's provider arrays,
+7 MiB geometric backing after a 3.5 MiB allocation doubles; the general bound is
+less than 8 MiB, not the 6 MiB observed for ordinary 64 KiB sequential writes.
+Growth temporarily overlaps old and new arrays.
+Account up to **12 MiB** for one growing transaction's provider arrays,
 separately from GC-retained dead arrays. This is a different phase: `/tmp`
 writes have no broker-file read/validation or private publication. Their live
 source/output/copy/validation-result envelope is `4P`, plus a chunk and provider
-growth (under 28 MiB with the 2 MiB allowance). Reads need at most the input
-assembly/decode envelope plus 6 MiB provider capacity (under 44 MiB with that
+growth (under 32 MiB with the 2 MiB allowance). Reads need at most the input
+assembly/decode envelope plus 8 MiB provider capacity (under 48 MiB with that
 allowance). Do not add provider growth to an unrelated private-publication phase.
+Existing unrelated temporary files are baseline retained filesystem data, not
+new backing attributed to this PNG transaction; the logical provider quota
+still bounds their combined contents.
 Disk reservations and shared temporary reservations are separate.
 
 The encoder test records actual typed-buffer sizes for a 512×2048 fixture.
 The Host/client/broker tests exercise the copies and chunk limits above.
-**Native process/IPC measurements and the full multiple-panel native admission
-matrix remain unverified**; this audit must not be reported as measured native
-memory or universal completion.
+The isolated native acceptance suite additionally uses test-only CDP debugger
+capture of the actual preview adapters, then runs extra core Hosts through that
+panel's real extension broker. It gates two encoders and two cache/source
+decoders; checks third-job refusal before snapshot/buffering, cancelled and
+unaccepted charges, source/forged-request refusals, and source-size refusal after
+positive admission. The `/tmp` roundtrip uses the same profile.
+
+This is native broker/renderer evidence, not extra independently booted VM
+panels. Full simultaneous-panel/engine qualification, physical QA and native
+IPC-internal/RSS measurements remain unverified. A before/after Chromium JS-heap
+observation is reported separately without forced GC and is neither a peak nor
+the temporary reservation. No production test global/API is shipped.
 
 ## Manual acceptance card — checker: Trey Tomes
 

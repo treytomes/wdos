@@ -191,6 +191,16 @@ export class PreviewCacheManager {
     if (!s || s.generation !== generation) return;
     return this.#stopSession(s);
   }
+  // Disposal, unlike stop/restart, no longer needs a status owner. Keep a failed
+  // drain reachable for retry; never forget uncertain resources or a newer run.
+  async forget(owner, generation) {
+    const s = this.#sessions.get(owner);
+    if (!s || s.generation !== generation) return;
+    await this.#stopSession(s);
+    if (this.#sessions.get(owner) !== s) return;
+    this.#sessions.delete(owner);
+    this.#retired.delete(s);
+  }
   #stopSession(s) {
     if (s.stopping) return s.stopping;
     const work = (async () => {

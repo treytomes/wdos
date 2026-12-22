@@ -21,6 +21,7 @@ import { createRoot } from '../../src/fs/root.js';
 import { OPEN, STATUS } from '../../src/fs/status.js';
 const require = createRequire(import.meta.url);
 const { normalizeProject } = require('../src/project.js');
+const { PreviewPanel } = require('../src/preview.js');
 
 test('preview cache opt-in is explicit bounded project data', () => {
   const project = normalizeProject({ format: 1, previewCache: { directory: 'cache' } }, '/workspace');
@@ -987,5 +988,64 @@ test('review F-04 follow-up: direct local cache writes/flags count without gaini
     await lease.finish();
     assert.equal(manager.status(owner, 1).commits, 0);
     assert.deepEqual(await fs.readdir(source), []);
+  } finally { await manager.close(); await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('disposed preview panels release manager owners only after preparation and successful drain', async () => {
+  const root = await temporaryDirectory('wdos-panel-release-'), source = join(root, 'source');
+  await fs.mkdir(source);
+  const manager = new PreviewCacheManager(join(root, 'storage'));
+  const settings = { sourceRoot: source, configuration: { directory: 'cache' }, trusted: true, mode: 'development' };
+  const make = () => {
+    const panel = Object.create(PreviewPanel.prototype);
+    Object.assign(panel, { cacheManager: manager, cacheGeneration: 1, cacheReady: true, disposed: false,
+      activeVM: false, log: () => {}, panel: { dispose() {} } });
+    return panel;
+  };
+  try {
+    for (let i = 0; i < 12; i++) {
+      const panel = make();
+      panel.cacheSession = manager.start(panel, settings, 1);
+      await panel.cacheSession;
+      await panel.dispose();
+      assert.throws(() => manager.status(panel, 1), /generation unavailable/,
+        'disposed panels must not remain in the manager owner map');
+    }
+    assert.equal(manager.store.admission.snapshot().active, 0);
+    const panel = make(), initializing = new PreviewCacheManager(null);
+    let release;
+    initializing.store.init = () => new Promise(resolve => { release = resolve; });
+    panel.cacheManager = initializing;
+    panel.cacheSession = initializing.start(panel, settings, 1);
+    let done = false;
+    const disposing = panel.dispose().then(() => { done = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(done, false, 'disposal must await outstanding preparation');
+    release(false); await disposing;
+    assert.throws(() => initializing.status(panel, 1), /generation unavailable/);
+    await initializing.close();
+    const racing = {};
+    await manager.start(racing, settings, 1); await manager.stop(racing, 1);
+    await Promise.all([manager.start(racing, settings, 2), manager.forget(racing, 1)]);
+    assert.equal(manager.status(racing, 2).generation, 2, 'forget must not delete a replacement session');
+    await manager.forget(racing, 2);
+    const failed = make();
+    failed.cacheSession = manager.start(failed, settings, 1);
+    await failed.cacheSession;
+    const client = new PreviewCacheClient({ directory: 'cache', request: body => manager.request(failed, 1, body) });
+    const lease = await client.acquire(208, '/home/cache/dispose.png');
+    await lease.stage(fixture().length);
+    let stage;
+    for (const name of await fs.readdir(manager.store.root)) if (name !== 'owner.json')
+      for (const file of await fs.readdir(join(manager.store.root, name)))
+        if (file.startsWith('.stage-')) stage = join(manager.store.root, name, file);
+    await fs.unlink(stage); await fs.mkdir(stage);
+    await failed.dispose();
+    assert.equal(manager.status(failed, 1).enabled, false, 'failed drain retains its owned cleanup record');
+    assert.equal(manager.store.admission.snapshot().active, 1);
+    await fs.rmdir(stage);
+    await manager.forget(failed, 1);
+    assert.throws(() => manager.status(failed, 1), /generation unavailable/);
+    assert.equal(manager.store.admission.snapshot().active, 0);
   } finally { await manager.close(); await fs.rm(root, { recursive: true, force: true }); }
 });
