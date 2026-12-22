@@ -11,6 +11,7 @@ import { readGlyphSheet } from './glyph-sheet.mjs';
 const suite = readFileSync(new URL('../tests/console-ui/test.lisp', import.meta.url), 'utf8');
 const example = readFileSync(new URL('../docs/examples/console-ui.lisp', import.meta.url), 'utf8');
 const editorSuite = readFileSync(new URL('../tests/console-ui/editor.lisp', import.meta.url), 'utf8');
+const editorScansSuite = readFileSync(new URL('../tests/console-ui/editor-scans.lisp', import.meta.url), 'utf8');
 const fileClickSuite = readFileSync(new URL('../tests/console-ui/file-double-click.lisp', import.meta.url), 'utf8');
 const textSuite = readFileSync(new URL('../tests/console-ui/text-input.lisp', import.meta.url), 'utf8');
 const fileSuite = readFileSync(new URL('../tests/editor-file/test.lisp', import.meta.url), 'utf8');
@@ -69,6 +70,13 @@ await check('batch CLI imports console-ui and drives data without claiming nativ
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`${vm} editor linear scalar scans preserve Unicode indexes and undo/redo`, async () => {
+    const text = await typeLines(['(load "/home/editor-scans.lisp")', '(define result (run-tests/report))',
+      '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      { compiled, boot: true, lib: true, files: { '/home/editor-scans.lisp': editorScansSuite } });
+    assert.doesNotMatch(text, /error:|FAIL/u);
+    assert.ok(text.endsWith('#t\n> '), text);
+  });
   await check(`${vm} menu chrome emits final labels without transient blanks`,async()=>{
     const text=await typeLines(['(load "/home/menu-chrome-tests.lisp")','(define result (run-tests/report))',
       '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
