@@ -54,6 +54,7 @@ const MODULES = [
   'paces-manual-sql.mjs',
   'paces-manual-proc.mjs',
   'paces-binary.mjs',
+  'paces-shared-libraries.mjs',
   'paces-hash.mjs',
   'paces-inflate.mjs',
   'paces-zip-library.mjs',
