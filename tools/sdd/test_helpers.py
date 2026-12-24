@@ -35,8 +35,7 @@ def pr_record(state="MERGED", sha=SHA):
 
 class ScratchGit(unittest.TestCase):
     def setUp(self):
-        base = Path("/tmp/opencode")
-        self.tmp = tempfile.TemporaryDirectory(prefix="wdos-sdd-", dir=base if base.is_dir() else None)
+        self.tmp = tempfile.TemporaryDirectory(prefix="wdos-sdd-")
         self.addCleanup(self.tmp.cleanup)
         self.cwd = Path(self.tmp.name)
         self.env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}

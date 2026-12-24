@@ -21,6 +21,7 @@ import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { createRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
 import { OPEN } from '../src/fs/status.js';
+import { CONSOLE_CONTROL } from '../src/fs/control.js';
 import { Machine, READ_LINE, SYSCALL } from '../src/os/index.js';
 import { listenForHostKey } from '../src/os/host-key.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
@@ -1005,7 +1006,7 @@ group('cog kernel / compiled, in a worker');
  * @param {Pick<import('../src/display/page.js').PageLike, 'width' | 'height'>} [options.page] explicit live page source
  * @param {number[]} [options.backdrop] actual managed solid layer 7 RGB
  * @param {string} [options.homeSource] actual mounted source
- * @returns {{ vfs: import('../src/fs/vfs.js').Vfs, machine: Machine, text: TextDisplay, type: (line: string, wait?: boolean) => Promise<void>, press: (key: string, options?: Partial<KeyboardEvent>) => void, release: (key: string, options?: Partial<KeyboardEvent>) => void, blur: () => void, settle: () => Promise<void>, rows: () => string[], promptRows: () => string[], close: () => void }} the prompt
+ * @returns {{ vfs: import('../src/fs/vfs.js').Vfs, machine: Machine, text: TextDisplay, type: (line: string, wait?: boolean | 'tty-line' | 'tty-raw') => Promise<void>, press: (key: string, options?: Partial<KeyboardEvent>) => void, release: (key: string, options?: Partial<KeyboardEvent>) => void, blur: () => void, settle: () => Promise<void>, rows: () => string[], promptRows: () => string[], close: () => void }} the prompt
  */
 function workerPrompt({ home = null, init = null, environment, lib = false, observe, now, page, backdrop, homeSource, stageConsoleScratch = false } = {}) {
   const keyboard = makeKeyboard();
@@ -1028,6 +1029,8 @@ function workerPrompt({ home = null, init = null, environment, lib = false, obse
   /** @type {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} */
   const ports = [];
   let readingPrompt = false;
+  // Count only real terminal reads, not a prompt, a file read or a mode change.
+  const readers = { 'tty-line': 0, 'tty-raw': 0 };
   const kernel = createReplWorkerKernel({
     runtime: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm'))),
     compiler: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm'))),
@@ -1042,6 +1045,11 @@ function workerPrompt({ home = null, init = null, environment, lib = false, obse
         terminate: () => port.terminate(),
         listen: (handler) => port.listen((message) => {
           observe?.(message);
+          if (message.type === 'call' && (message.number === SYSCALL.read || message.number === SYSCALL.control) &&
+              machine.host.fdDeviceIdentity(message.args[0]) === 'terminal') {
+            if (message.number === SYSCALL.read) readers['tty-line']++;
+            else if (message.args[1] === CONSOLE_CONTROL.readEvent) readers['tty-raw']++;
+          }
           if (message.type === 'call' && message.number === SYSCALL.read_line) {
             readingPrompt = message.args.length === 0 || message.args[1] === 0;
           }
@@ -1090,10 +1098,21 @@ function workerPrompt({ home = null, init = null, environment, lib = false, obse
     release: (key, options) => { keyboard.release(key, options); },
     blur: () => keyboard.blur(),
     async type(line, wait = true) {
+      const previous = typeof wait === 'string' ? readers[wait] : 0;
       for (const key of line) { keyboard.key(key); keyboard.release(key); }
       keyboard.key('Enter');
       keyboard.release('Enter');
-      if (wait) {
+      if (typeof wait === 'string') {
+        const input = text.consoleInput;
+        for (const start = Date.now(); Date.now() - start < 20000;) {
+          machine.tick();
+          if (readers[wait] > previous && (wait === 'tty-line'
+            ? input.mode === 'line' && text.inputActive && input.line !== null
+            : input.mode === 'raw' && input.pending != null)) return;
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        throw new Error(`Application reader not ready: ${wait}, mode=${input.mode}`);
+      } else if (wait) {
         await settle();
       } else {
         // Let the accepted line reach Host before the one startup tick. Tests
@@ -1387,7 +1406,7 @@ for (const compiled of [false, true]) {
     try {
       await settleHome(p);
       const source = '(define program-answer (call-with-input-file "/dev/tty" read-line))';
-      if ('settle' in p) await p.type(source, false);
+      if ('settle' in p) await p.type(source, 'tty-line');
       else await p.type(source);
       p.vfs.remount('/home', homeTree({ 'init.lisp': '(define input-home 55) (display "input-home-ready\\n")' }));
       p.machine.kernel.requestHomeInit?.();
@@ -1413,7 +1432,7 @@ for (const compiled of [false, true]) {
     try {
       await settleHome(p);
       const source = '(with-console-input-mode \'raw (lambda () (console-read-event) (display "raw-done\\n")))';
-      if ('settle' in p) await p.type(source, false); else await p.type(source);
+      if ('settle' in p) await p.type(source, 'tty-raw'); else await p.type(source);
       assert.equal(p.text.consoleInput.mode, 'raw');
       p.vfs.remount('/home', homeTree({ 'init.lisp': '(display "raw-home-ready\\n")' }));
       p.machine.kernel.requestHomeInit?.();
@@ -3759,7 +3778,7 @@ await check('compiled: the full regex suite returns to the REPL with run-tests/r
   const output = await typeLines(['(load "/home/regex-test.lisp")', '(+ 1 2)'], {
     compiled: true, lib: true, files,
   });
-  assert.match(output, /== RESULT: 779\/779 checks passed ==\n"\/home\/regex-test\.lisp"\n> 3\n> $/u);
+  assert.match(output, /== RESULT: 884\/884 checks passed ==\n"\/home\/regex-test\.lisp"\n> 3\n> $/u);
 });
 
 await check('compiled: color records survive images with their canonical standard-library type', async () => {

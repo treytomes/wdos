@@ -539,6 +539,30 @@
     "call": "(positive? x)",
     "description": "True if the real number x is greater than zero."
   },
+  "prng-integer": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(prng-integer state bound)",
+    "description": "After (require 'random), return a fresh #(value next-state) with 0 <= value < bound. The exact integer bound must be 1 through 2147483646. Rejection sampling stops with an error after 128 unsuccessful draws."
+  },
+  "prng-next": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(prng-next state)",
+    "description": "After (require 'random), return the next Park-Miller state without changing the input. A state is an exact integer from 1 through 2147483646."
+  },
+  "prng-seed": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(prng-seed seed)",
+    "description": "After (require 'random), map an exact integer from 0 through 2147483646 to a reproducible Park-Miller state. The endpoints give the same state. Not for cryptographic use."
+  },
+  "prng-unit": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(prng-unit state)",
+    "description": "After (require 'random), map the current state to a number in [0,1) without advancing it."
+  },
   "quotient": {
     "category": "Numbers",
     "kind": "procedure",
@@ -1583,6 +1607,12 @@
     "call": "(string->symbol string)",
     "description": "The symbol spelled string."
   },
+  "string->utf8": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string->utf8 text)",
+    "description": "After (require 'utf8), encode a string as a fresh UTF-8 bytevector. Accept at most 1048576 Unicode scalars and 4 MiB of output. Keep NUL, BOM and line endings."
+  },
   "string-append": {
     "category": "Strings",
     "kind": "procedure",
@@ -1726,6 +1756,12 @@
     "kind": "procedure",
     "call": "(symbol->string symbol)",
     "description": "A new string of the name of symbol."
+  },
+  "utf8->string": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(utf8->string bytes [start [end]])",
+    "description": "After (require 'utf8), decode a bytevector from start (inclusive) to end (exclusive), defaulting to the entire vector. Reject invalid UTF-8 and ranges over 4 MiB. Keep NUL, BOM and line endings."
   },
   "bytevector": {
     "category": "Vectors",

@@ -1,4 +1,5 @@
 /** Actual compiled CLI subprocess regressions; output is compared as bytes. */
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile, mkdir, symlink, readFile, rm, chmod, stat } from 'node:fs/promises';
@@ -10,7 +11,7 @@ import { diskBridge, ScopedHostProvider, MAX_BYTES } from '../src/node/disk.mjs'
 import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
 import { check, group, report } from './paces-fixtures.mjs';
 const cli = resolve('bin/wdos.mjs');
-const folder = await mkdtemp('/tmp/opencode/wdos-cli-');
+const folder = await mkdtemp(join(tmpdir(), 'wdos-cli-'));
 /** @param {string[]} args @param {Buffer | string} [input] @param {boolean} [executable] */
 function child(args, input = '', executable = false) {
   return new Promise((done, reject) => {

@@ -1869,6 +1869,19 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 
 (categories "Directories" "Compiled code" "Images" "XML" "Raster drawing" "SVG graphics" "Tiled maps")
 
+(prng-seed "Numbers" procedure "(prng-seed seed)"
+  "After (require 'random), map an exact integer from 0 through 2147483646 to a reproducible Park-Miller state. The endpoints give the same state. Not for cryptographic use.")
+(prng-next "Numbers" procedure "(prng-next state)"
+  "After (require 'random), return the next Park-Miller state without changing the input. A state is an exact integer from 1 through 2147483646.")
+(prng-unit "Numbers" procedure "(prng-unit state)"
+  "After (require 'random), map the current state to a number in [0,1) without advancing it.")
+(prng-integer "Numbers" procedure "(prng-integer state bound)"
+  "After (require 'random), return a fresh #(value next-state) with 0 <= value < bound. The exact integer bound must be 1 through 2147483646. Rejection sampling stops with an error after 128 unsuccessful draws.")
+(utf8->string "Strings" procedure "(utf8->string bytes [start [end]])"
+  "After (require 'utf8), decode a bytevector from start (inclusive) to end (exclusive), defaulting to the entire vector. Reject invalid UTF-8 and ranges over 4 MiB. Keep NUL, BOM and line endings.")
+(string->utf8 "Strings" procedure "(string->utf8 text)"
+  "After (require 'utf8), encode a string as a fresh UTF-8 bytevector. Accept at most 1048576 Unicode scalars and 4 MiB of output. Keep NUL, BOM and line endings.")
+
 ;; Derived forms
 (define-record-type "Derived forms" macro
   "(define-record-type type (constructor field ...) predicate (field accessor [modifier]) ...)"

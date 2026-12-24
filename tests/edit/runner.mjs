@@ -633,7 +633,14 @@ if (!['model','files','editing','search','workspace','scale','syntax-scale'].inc
         assert.ok(!header.includes(32),`Menu heading temporarily blanked: ${header}`);
         p.press('ArrowRight');await p.until(()=>p.rows().some(row=>row.includes('Select All')));
         assert.ok(!header.includes(32),'Switching pull-downs must retain final heading labels');
-        p.press('Escape');await p.until(()=>p.text.consoleInput.text.context?.text==='');
+        // Both the menu and the empty document publish ''. Wait for the editor's new revision.
+        const menuRevision=p.text.consoleInput.text.context?.revision;
+        assert.equal(typeof menuRevision,'bigint','Expected the active menu text context');
+        p.press('Escape');
+        await p.until(()=>{
+          const context=p.text.consoleInput.text.context;
+          return context?.text===''&&context.revision>menuRevision;
+        });
         p.text.consoleInput.text.commit('x',3);
         await p.until(()=>p.text.consoleInput.text.context?.text==='x'&&p.rows().at(-1)?.includes('Col 2'));
         header.length=0;

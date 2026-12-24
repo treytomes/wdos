@@ -144,6 +144,9 @@ try {
       if (result.status === 2 && options.check !== null) continue;
       matched = true;
       if (result.status !== 0) {
+        console.error(result.signal !== null
+          ? `paces: ${module} terminated by ${result.signal}`
+          : `paces: ${module} exited with status ${result.status}`);
         process.exitCode = result.status ?? 1;
         break;
       }

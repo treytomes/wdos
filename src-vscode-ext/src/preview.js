@@ -45,8 +45,7 @@ async function snapshotRuntime(root, { packaging = false } = {}) {
   const expected = { 'package.json': sha256(fs.readFileSync(path.join(root, 'package.json'))) };
   for (const name of INPUTS) for (const [file, hash] of Object.entries(fileManifest(path.join(root, name)))) expected[name + '/' + file] = hash;
   for (const name of extraFiles) expected[name] = sha256(fs.readFileSync(path.join(root, name)));
-  const base = process.env.OPENCODE_SESSION_ID ? '/tmp/opencode' : os.tmpdir();
-  const directory = await fsp.mkdtemp(path.join(base, 'wdos-preview-'));
+  const directory = await fsp.mkdtemp(path.join(os.tmpdir(), 'wdos-preview-'));
   try {
     for (const name of INPUTS) await fsp.cp(path.join(root, name), path.join(directory, name), { recursive: true });
     await fsp.copyFile(path.join(root, 'package.json'), path.join(directory, 'package.json'));

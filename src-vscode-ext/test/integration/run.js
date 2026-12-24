@@ -5,7 +5,7 @@ const path = require('node:path');
 const { tmpdir } = require('node:os');
 delete process.env.ELECTRON_RUN_AS_NODE;
 async function main() {
-  const root = process.env.OPENCODE_SESSION_ID ? '/tmp/opencode' : tmpdir();
+  const root = tmpdir();
   fs.mkdirSync(root, { recursive: true });
   const folder = fs.mkdtempSync(path.join(root, 'wdos-vscode-'));
   const profile = fs.mkdtempSync(path.join(root, 'wdos-vscode-profile-'));

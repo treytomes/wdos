@@ -1,6 +1,6 @@
 /** Optional standard ZIP library is shipped offline and works without lisp-wdos. */
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -96,7 +96,7 @@ for(const compiled of [false,true])await check(`${compiled?'compiled':'reference
   assert.ok(text.includes('"Hello ZIP!"'),text);
 });
 await check('native script runner ships ZIP and advertises accelerators without writable home',()=>{
-  const folder=mkdtempSync(join(existsSync('/tmp/opencode')?'/tmp/opencode':tmpdir(),'wdos-zip-cli-'));
+  const folder=mkdtempSync(join(tmpdir(),'wdos-zip-cli-'));
   try {
     const source=archive('data.bin',Uint8Array.of(0,128,255));
     writeFileSync(join(folder,'source.zip'),source);

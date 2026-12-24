@@ -464,6 +464,10 @@ pretty-rows
 pretty-string
 pretty-syntax
 pretty-text-rows
+prng-integer
+prng-next
+prng-seed
+prng-unit
 procedure-documentation
 procedure?
 prompt-segment
@@ -589,6 +593,7 @@ string->sfx
 string->svg
 string->symbol
 string->tiled
+string->utf8
 string-append
 string-ci=?
 string-copy
@@ -769,6 +774,7 @@ ui-write-markdown-row!
 uninstall-display!
 unless
 use-value
+utf8->string
 values
 vector
 vector->list

@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'ec098bcb878b';
+const VERSION = '5ae7df919cdf';
 const CACHE = `wdos-${VERSION}`;
 
 // What another app shares with the installed app (the manifest's

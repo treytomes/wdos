@@ -1,4 +1,5 @@
 /** Standard ZIP storage refusal, scoped Node disk, observed aliases and console cells. */
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { zipSeed } from './library.mjs';
@@ -183,8 +184,8 @@ for (const compiled of [false, true]) {
   assert.ok(narrow.states.some(line => line.includes('100% done')), JSON.stringify(narrow.states));
   console.log(`${compiled ? 'Compiled' : 'Reference'}: storage refusals, observed alias guard and console progress passed`);
 }
-const nativeRoot = await mkdtemp('/tmp/opencode/unzip-native-');
-const outside = await mkdtemp('/tmp/opencode/unzip-outside-');
+const nativeRoot = await mkdtemp(join(tmpdir(), 'unzip-native-'));
+const outside = await mkdtemp(join(tmpdir(), 'unzip-outside-'));
 try {
   await writeFile(join(outside, 'keep.txt'), 'KEEP');
   const native = await run({ compiled: true, home: new HostProvider(diskBridge(nativeRoot, { writable: true })),

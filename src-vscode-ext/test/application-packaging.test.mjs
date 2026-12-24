@@ -12,6 +12,38 @@ const require = createRequire(import.meta.url);
 const { normalizeProject } = require('../src/project.js');
 const { PackageManager, packageSummary } = require('../src/package.js');
 
+test('preview snapshots use the platform temporary root regardless of agent session', async () => {
+  const { snapshotRuntime } = require('../src/preview.js');
+  const root = await temporaryDirectory('wdos preview root ');
+  const variables = ['TEMP', 'TMP', 'TMPDIR', 'OPENCODE_SESSION_ID'];
+  const saved = variables.map(key => [key, process.env[key]]);
+  const paths = new Set();
+  try {
+    await fs.writeFile(resolve(root, 'keep'), 'sibling');
+    for (const key of ['TEMP', 'TMP', 'TMPDIR']) process.env[key] = root;
+    for (const packaging of [false, true]) {
+      if (packaging) process.env.OPENCODE_SESSION_ID = 'fixture';
+      else delete process.env.OPENCODE_SESSION_ID;
+      const { directory } = await snapshotRuntime(defaultRoot, { packaging });
+      try {
+        assert.equal(resolve(directory, '..'), resolve(root));
+        assert.ok(directory.startsWith(resolve(root, 'wdos-preview-')));
+        assert.ok(!paths.has(directory)); paths.add(directory);
+        if (process.platform !== 'win32') assert.equal((await fs.stat(directory)).mode & 0o077, 0);
+      } finally { await fs.rm(directory, { recursive: true, force: true }); }
+    }
+    for (const key of ['TEMP', 'TMP', 'TMPDIR']) process.env[key] = resolve(root, 'missing');
+    await assert.rejects(snapshotRuntime(defaultRoot), { code: 'ENOENT' });
+    assert.deepEqual(await fs.readdir(root), ['keep']);
+    assert.equal(await fs.readFile(resolve(root, 'keep'), 'utf8'), 'sibling');
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 async function fixture() {
   const folder = await temporaryDirectory('wdos-package-fixture-');
   await fs.mkdir(resolve(folder, 'App'));

@@ -199,7 +199,7 @@ export function renderGlossary(sections) {
     '',
     '# 8. Glossary of built-in forms',
     '',
-    `Every name below is built in: it is there at the first \`>\` prompt, with no \`require\`. There are ${count}, in ${sections.length} sections. The text is the same text the machine gives you, so you can always ask it instead:`,
+    `These ${count} entries in ${sections.length} sections cover built-ins and optional libraries. Load an optional library with \`require\` before calling its procedures. The text is the same text the machine gives you, so you can always ask it instead:`,
     '',
     '```lisp',
     "> (display (documentation 'map))",
@@ -250,8 +250,13 @@ export function renderGlossary(sections) {
     const sectionChapter = SECTION_CHAPTER[section.name];
     if (sectionChapter !== undefined) out.push(sectionChapter, '');
     for (const entry of section.entries) {
-      out.push(`**${code(entry.name)}** · *${KINDS[entry.kind] ?? entry.kind}*  `);
-      out.push(`${code(entry.call)}  `);
+      const heading = `**${code(entry.name)}** · *${KINDS[entry.kind] ?? entry.kind}*`;
+      const prerequisite = /^After (\(require '[^()]+\)),/u.exec(entry.description);
+      if (prerequisite?.[1]) {
+        out.push(`${heading} · requires ${code(prerequisite[1])}`, '', code(entry.call), '');
+      } else {
+        out.push(`${heading}  `, `${code(entry.call)}  `);
+      }
       out.push(prose(entry.description));
       const entryChapter = ENTRY_CHAPTER[entry.name];
       if (entryChapter !== undefined) out.push(entryChapter);

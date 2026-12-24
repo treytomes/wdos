@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 810, in 27 sections. The text is the same text the machine gives you, so you can always ask it instead:
+These 816 entries in 27 sections cover built-ins and optional libraries. Load an optional library with `require` before calling its procedures. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -47,13 +47,13 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Special forms](#special-forms) — `begin`, `define`, `define-macro`, `define-syntax`, `if`, `lambda`, `let`, `let-syntax`, `letrec-syntax`, `quasiquote`, `quote`, `set!`, `syntax-error`, `syntax-rules`
 - [Derived forms](#derived-forms) — `and`, `case`, `cond`, `define-record-type`, `do`, `guard`, `let*`, `let*-values`, `let-values`, `letrec`, `letrec*`, `library`, `or`, `parameterize`, `restart-case`, `unless`, `when`
 - [Equality and types](#equality-and-types) — `boolean=?`, `boolean?`, `char?`, `eq?`, `equal?`, `eqv?`, `integer?`, `not`, `number?`, `procedure?`, `string?`, `symbol?`
-- [Numbers](#numbers) — `*`, `+`, `-`, `/`, `<`, `<=`, `=`, `>`, `>=`, `abs`, `acos`, `asin`, `atan`, `ceiling`, `complex?`, `cos`, `denominator`, `even?`, `exact`, `exact->inexact`, `exact-integer-sqrt`, `exact-integer?`, `exact-rational?`, `exact?`, `exp`, `expt`, `finite?`, `floor`, `floor-quotient`, `floor-remainder`, `floor/`, `gcd`, `inexact`, `inexact->exact`, `inexact?`, `infinite?`, `lcm`, `log`, `magnitude`, `max`, `min`, `modulo`, `nan?`, `negative?`, `numerator`, `odd?`, `positive?`, `quotient`, `rational?`, `rationalize`, `real?`, `remainder`, `round`, `sin`, `sqrt`, `square`, `tan`, `truncate`, `truncate-quotient`, `truncate-remainder`, `truncate/`, `zero?`
+- [Numbers](#numbers) — `*`, `+`, `-`, `/`, `<`, `<=`, `=`, `>`, `>=`, `abs`, `acos`, `asin`, `atan`, `ceiling`, `complex?`, `cos`, `denominator`, `even?`, `exact`, `exact->inexact`, `exact-integer-sqrt`, `exact-integer?`, `exact-rational?`, `exact?`, `exp`, `expt`, `finite?`, `floor`, `floor-quotient`, `floor-remainder`, `floor/`, `gcd`, `inexact`, `inexact->exact`, `inexact?`, `infinite?`, `lcm`, `log`, `magnitude`, `max`, `min`, `modulo`, `nan?`, `negative?`, `numerator`, `odd?`, `positive?`, `prng-integer`, `prng-next`, `prng-seed`, `prng-unit`, `quotient`, `rational?`, `rationalize`, `real?`, `remainder`, `round`, `sin`, `sqrt`, `square`, `tan`, `truncate`, `truncate-quotient`, `truncate-remainder`, `truncate/`, `zero?`
 - [Colors](#colors) — `color`, `color-alpha`, `color-blue`, `color-green`, `color-red`, `color:black`, `color:blue`, `color:brown`, `color:cyan`, `color:dark-gray`, `color:green`, `color:light-blue`, `color:light-cyan`, `color:light-gray`, `color:light-green`, `color:light-magenta`, `color:light-red`, `color:magenta`, `color:red`, `color:transparent`, `color:white`, `color:yellow`, `color=?`, `color?`
 - [Audio](#audio) — `audio-capabilities`, `audio-clip`, `audio-clip-channels`, `audio-clip-duration`, `audio-clip-sample`, `audio-clip-sample-count`, `audio-clip-sample-rate`, `audio-clip-samples`, `audio-clip?`, `audio-float->signed16`, `audio-floats->clip`, `audio-master-volume`, `audio-normalize-samples`, `audio-open-stream`, `audio-play!`, `audio-play-voice!`, `audio-ready?`, `audio-state`, `audio-stop!`, `audio-stop-all!`, `audio-stream-finish!`, `audio-stream-start!`, `audio-stream-status`, `audio-stream-stop!`, `audio-stream-write!`, `audio-stream?`, `audio-synth-mutate`, `audio-synth-parameters`, `audio-synth-preset`, `audio-synth-randomize`, `audio-synth-samples`, `audio-synth-waveforms`, `audio-synthesize`, `audio-voice-state`, `audio-voice?`, `set-audio-master-volume!`, `set-audio-voice-gain!`, `sfx->clip`, `sfx-load`, `sfx-play!`, `sfx-play-voice!`, `sfx-ref`, `sfx-validate`, `string->sfx`
 - [Clipboard](#clipboard) — `clipboard-available?`, `clipboard-has-text?`, `clipboard-read-text`, `clipboard-write-text!`
 - [Lists](#lists) — `alist-delete`, `any`, `append`, `append-map`, `assoc`, `assq`, `assv`, `caaaar`, `caaadr`, `caaar`, `caadar`, `caaddr`, `caadr`, `caar`, `cadaar`, `cadadr`, `cadar`, `caddar`, `cadddr`, `caddr`, `cadr`, `car`, `cdaaar`, `cdaadr`, `cdaar`, `cdadar`, `cdaddr`, `cdadr`, `cdar`, `cddaar`, `cddadr`, `cddar`, `cdddar`, `cddddr`, `cdddr`, `cddr`, `cdr`, `cons`, `delete`, `delete-duplicates`, `every`, `filter`, `filter-map`, `find`, `fold`, `for-each`, `iota`, `length`, `list`, `list-ref`, `list-tail`, `list?`, `map`, `member`, `memq`, `memv`, `null?`, `pair?`, `reduce`, `remove`, `reverse`, `set-car!`, `set-cdr!`, `sort`
 - [Characters](#characters) — `char->integer`, `char-alphabetic?`, `char-ci=?`, `char-downcase`, `char-lower-case?`, `char-numeric?`, `char-upcase`, `char-upper-case?`, `char-whitespace?`, `char<=?`, `char<?`, `char=?`, `char>=?`, `char>?`, `digit-value`, `integer->char`
-- [Strings](#strings) — `list->string`, `make-string`, `number->string`, `string`, `string->list`, `string->number`, `string->symbol`, `string-append`, `string-ci=?`, `string-copy`, `string-copy!`, `string-downcase`, `string-fill!`, `string-index`, `string-join`, `string-length`, `string-prefix?`, `string-ref`, `string-search`, `string-set!`, `string-split`, `string-suffix?`, `string-trim`, `string-upcase`, `string<=?`, `string<?`, `string=?`, `string>=?`, `string>?`, `substring`, `symbol->string`
+- [Strings](#strings) — `list->string`, `make-string`, `number->string`, `string`, `string->list`, `string->number`, `string->symbol`, `string->utf8`, `string-append`, `string-ci=?`, `string-copy`, `string-copy!`, `string-downcase`, `string-fill!`, `string-index`, `string-join`, `string-length`, `string-prefix?`, `string-ref`, `string-search`, `string-set!`, `string-split`, `string-suffix?`, `string-trim`, `string-upcase`, `string<=?`, `string<?`, `string=?`, `string>=?`, `string>?`, `substring`, `symbol->string`, `utf8->string`
 - [Vectors](#vectors) — `bytevector`, `bytevector-length`, `bytevector-u8-ref`, `bytevector-u8-set!`, `bytevector?`, `list->array`, `list->vector`, `make-bytevector`, `make-vector`, `subvector`, `vector`, `vector->list`, `vector-append`, `vector-copy`, `vector-fill!`, `vector-for-each`, `vector-length`, `vector-map`, `vector-ref`, `vector-set!`, `vector?`
 - [Hash tables](#hash-tables) — `alist->hash-table`, `hash-table->alist`, `hash-table-clear!`, `hash-table-contains?`, `hash-table-copy`, `hash-table-count`, `hash-table-delete!`, `hash-table-exists?`, `hash-table-keys`, `hash-table-ref`, `hash-table-ref/default`, `hash-table-set!`, `hash-table-size`, `hash-table-update!`, `hash-table-update!/default`, `hash-table-values`, `hash-table-walk`, `hash-table?`, `make-hash-table`
 - [Control](#control) — `apply`, `call-with-values`, `getter-with-setter`, `make-parameter`, `setter`, `values`
@@ -443,6 +443,30 @@ True if the integer n is odd.
 **`positive?`** · *procedure*  
 `(positive? x)`  
 True if the real number x is greater than zero.
+
+**`prng-integer`** · *procedure* · requires `(require 'random)`
+
+`(prng-integer state bound)`
+
+After (require 'random), return a fresh \#(value next-state) with 0 \<= value \< bound. The exact integer bound must be 1 through 2147483646. Rejection sampling stops with an error after 128 unsuccessful draws.
+
+**`prng-next`** · *procedure* · requires `(require 'random)`
+
+`(prng-next state)`
+
+After (require 'random), return the next Park-Miller state without changing the input. A state is an exact integer from 1 through 2147483646.
+
+**`prng-seed`** · *procedure* · requires `(require 'random)`
+
+`(prng-seed seed)`
+
+After (require 'random), map an exact integer from 0 through 2147483646 to a reproducible Park-Miller state. The endpoints give the same state. Not for cryptographic use.
+
+**`prng-unit`** · *procedure* · requires `(require 'random)`
+
+`(prng-unit state)`
+
+After (require 'random), map the current state to a number in \[0,1) without advancing it.
 
 **`quotient`** · *procedure*  
 `(quotient n d)`  
@@ -1164,6 +1188,12 @@ The number string reads as, or \#f; radix is 2, 8, 10 or 16.
 `(string->symbol string)`  
 The symbol spelled string.
 
+**`string->utf8`** · *procedure* · requires `(require 'utf8)`
+
+`(string->utf8 text)`
+
+After (require 'utf8), encode a string as a fresh UTF-8 bytevector. Accept at most 1048576 Unicode scalars and 4 MiB of output. Keep NUL, BOM and line endings.
+
 **`string-append`** · *procedure*  
 `(string-append string ...)`  
 A new string of the characters of each string in turn.
@@ -1259,6 +1289,12 @@ A new string of the characters of string from start to end.
 **`symbol->string`** · *procedure*  
 `(symbol->string symbol)`  
 A new string of the name of symbol.
+
+**`utf8->string`** · *procedure* · requires `(require 'utf8)`
+
+`(utf8->string bytes [start [end]])`
+
+After (require 'utf8), decode a bytevector from start (inclusive) to end (exclusive), defaulting to the entire vector. Reject invalid UTF-8 and ranges over 4 MiB. Keep NUL, BOM and line endings.
 
 
 ## Vectors

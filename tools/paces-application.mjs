@@ -1,4 +1,5 @@
 /** Standalone packaging/actual compiled host checks. No sibling checkout required. */
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -22,7 +23,7 @@ import { ATLAS, check, group, report, pageOf, makeKeyboard } from './paces-fixtu
 import { spawnNodeWorker } from './repl-worker-node.mjs';
 import { CHECKER_PNG } from './images-fixtures.mjs';
 
-const temporary = await mkdtemp('/tmp/opencode/paces-application-');
+const temporary = await mkdtemp(join(tmpdir(), 'paces-application-'));
 const source = join(temporary, 'source'), manifest = join(temporary, 'manifest.json');
 const program = `(require "helper.lisp")
 (write (list helper-main? (main-module?)

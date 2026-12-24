@@ -955,6 +955,8 @@ group('compiler / documentation');
     ...defined('lib/color.lisp'),
     ...defined('lib/binary.lisp'),
     ...defined('lib/audio.lisp'),
+    ...defined('lib/random.lisp'),
+    ...defined('lib/utf8.lisp'),
     ...defined('lib/audio-synth.lisp'),
     ...defined('lib/sfx.lisp'),
     ...defined('lib/pretty.lisp'),
