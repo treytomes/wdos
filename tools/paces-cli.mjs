@@ -270,7 +270,30 @@ try {
     assert.equal(result.exit, 0, result.errors);
     assert.deepEqual(result.output, bytes);
   });
-  await check('broken output pipes and native traps fail plainly; caught conditions unwind cleanup', async () => {
+  // Separate engine traps from the runtime's default heap-backed frame guard.
+  const nativeTrap = /^wdos: Maximum call stack size exceeded$/iu;
+  const frameGuard = /^stack overflow$/iu;
+  await check('overflow diagnostics reject worker heap exhaustion', () => {
+    const exhausted = 'wdos: Worker terminated due to reaching memory limit: JS heap out of memory';
+    assert.doesNotMatch(exhausted, nativeTrap);
+    assert.doesNotMatch(exhausted, frameGuard);
+    assert.doesNotMatch('stack overflow', nativeTrap);
+    assert.doesNotMatch('wdos: Maximum call stack size exceeded', frameGuard);
+  });
+  for (const [label, program, expected] of /** @type {const} */ ([
+    ['native stack trap through eval', "(define (ev n) (if (= n 0) 0 (+ 1 (eval (list 'ev (- n 1)))))) (ev 100000)", nativeTrap],
+    ['default heap-backed recursion guard', '(define (overflow x) (+ 1 (overflow (+ x 1)))) (overflow 0)', frameGuard],
+  ])) {
+    await check(`overflow diagnostics: ${label}`, async () => {
+      const trapped = await child([await source(program)]);
+      const diagnostic = trapped.stderr.toString().trim();
+      assert.equal(trapped.signal, null, diagnostic);
+      assert.equal(trapped.status, 1, diagnostic);
+      assert.match(diagnostic, expected);
+      assert.doesNotMatch(trapped.stdout.toString(), /restarts:|> /);
+    });
+  }
+  await check('broken output pipes fail plainly; caught conditions unwind cleanup', async () => {
     const file = await source('(let loop ((n 1000)) (unless (= n 0) (display (make-string 3000 #\\x)) (loop (- n 1))))');
     const broken = await new Promise((done, reject) => {
       const process = spawn(globalThis.process.execPath, [cli, file], { timeout: 5000, killSignal: 'SIGKILL' });
@@ -283,10 +306,6 @@ try {
     });
     assert.equal(broken.exit, 1, broken.errors);
     assert.match(broken.errors, /EPIPE|pipe/i);
-    const trapped = await child([await source('(define (overflow x) (+ 1 (overflow (+ x 1)))) (overflow 0)')]);
-    assert.equal(trapped.status, 1);
-    assert.match(trapped.stderr.toString(), /stack|call/i);
-    assert.doesNotMatch(trapped.stdout.toString(), /restarts:|> /);
     const cleaned = await child([await source('(guard (e (#t (display "caught"))) (dynamic-wind (lambda () (display "enter")) (lambda () (error "fail")) (lambda () (display "leave"))))')]);
     assert.equal(cleaned.status, 0, cleaned.stderr.toString());
     assert.equal(cleaned.stdout.toString(), 'enterleavecaught');
