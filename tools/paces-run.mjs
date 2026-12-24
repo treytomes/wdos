@@ -18,6 +18,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 /** The headless pacing modules, in the order the command runs them. @type {string[]} */
 const MODULES = [
   'paces-runner.mjs',
+  'paces-sdd.mjs',
   'paces.mjs',
   'paces-layers.mjs',
   'paces-compositing.mjs',
@@ -37,6 +38,7 @@ const MODULES = [
   'paces-permissions.mjs',
   'paces-console.mjs',
   'paces-console-ui.mjs',
+  'paces-edit.mjs',
   'paces-console-view.mjs',
   'paces-text.mjs',
   'paces-clipboard.mjs',

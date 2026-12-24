@@ -1,0 +1,68 @@
+name: SDD checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: Full headless verification
+        id: verify
+        run: npm run verify
+      - name: Evidence scope and coverage
+        if: always()
+        env:
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+        run: |
+          {
+            echo "Headless verification outcome: $VERIFY_OUTCOME"
+            echo "Coverage before/after: UNVERIFIED. No merged whole-project line report is available."
+            echo "Target: 80% line coverage, reported rather than gated. Native/manual checks are separate."
+            echo "This workflow never deploys, publishes, or completes an issue."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  issue-references:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Use a pinned validator, not executable validation code supplied by the PR.
+      - uses: actions/checkout@v7
+        with:
+          repository: treytomes/spec-driven-design
+          ref: 6686cf973e53d74a1db34ea73c3cf138b66ce427
+          path: .sdd-validator
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check PR title and authored commit subjects
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python .sdd-validator/skills/sdd/scripts/check_issue_refs.py \
+            --title "$PR_TITLE" --base "$BASE_SHA" --head "$HEAD_SHA"

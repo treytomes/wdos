@@ -1,0 +1,147 @@
+{
+  "files": [
+    {
+      "bytes": 15825,
+      "path": "README.md",
+      "sha256": "4f390f6498a6728829c5449d22424a2b96377ad1ad1b355a0695d1fbd0f59e0c"
+    },
+    {
+      "bytes": 15927,
+      "path": "TODO.md",
+      "sha256": "436ba8c5f350ee5d6b9b044eba4666e71397bf51143e0800aefbf23aba58bb25"
+    },
+    {
+      "bytes": 13290,
+      "path": "app/application.lisp",
+      "sha256": "b060c4bb545abfbce2100a04686fcad672f741cc9447a61c61ce85e8a85a08fb"
+    },
+    {
+      "bytes": 11698,
+      "path": "app/chrome.lisp",
+      "sha256": "f4021b0a868f4467e181084ab42776dd922c2eeb2a11aea4877ede9b9091e7c5"
+    },
+    {
+      "bytes": 5820,
+      "path": "app/editing.lisp",
+      "sha256": "739e87021cc946cb1e60288329bb2bf46d3ce8d7e32d93e60f34d50dcabe6b97"
+    },
+    {
+      "bytes": 10586,
+      "path": "app/files.lisp",
+      "sha256": "cbfdffeaeded2dffd90d2298f864993a3d357f5491cd1ff889ccb262a16b48a1"
+    },
+    {
+      "bytes": 5127,
+      "path": "app/search.lisp",
+      "sha256": "c50256709aca991ae9e80d51a0627c0e59fcf9cb4a9c2a7bcb2f3bb9435d9495"
+    },
+    {
+      "bytes": 8590,
+      "path": "app/workspace.lisp",
+      "sha256": "2df458b3ebe57f3f06cb28f4ac4296a111481394166d311e6304b5762c1981f9"
+    },
+    {
+      "bytes": 1287,
+      "path": "dev/physical-context.lisp",
+      "sha256": "7b90193d7a8e55b0d7d71b024c58bcc0b41fa993e23f5f7f13734ab74fc73f27"
+    },
+    {
+      "bytes": 52964,
+      "path": "dev/run-tests.mjs",
+      "sha256": "fa86db705507ca5ba0ea261e35914de9756f6eacedec572a581461edf5f925e4"
+    },
+    {
+      "bytes": 18095,
+      "path": "docs/acceptance.md",
+      "sha256": "846b069005809a0bbaf3d73b61c51836bb2b9b7fd28f942337b2723be362e3cb"
+    },
+    {
+      "bytes": 10915,
+      "path": "docs/architecture.md",
+      "sha256": "c6ca17df2114ad7f536c6e53d1e5257a6af5460181ec2eabaef71b041dea23b0"
+    },
+    {
+      "bytes": 8592,
+      "path": "docs/phase6-acceptance.md",
+      "sha256": "b1cbc2fa168bc87b992f3c07e329f91c64bd1caf87b01b9cba25aae5ce06963d"
+    },
+    {
+      "bytes": 7554,
+      "path": "docs/scope.md",
+      "sha256": "6e5f005e28e405925bdff37be3063dc76b8734a87c9104883e6f794452c50bd6"
+    },
+    {
+      "bytes": 772,
+      "path": "help.lisp",
+      "sha256": "5dcdf230e7e778c53fb79af2d6d0aa6e3fa25deaf82209972e64020c49a731e1"
+    },
+    {
+      "bytes": 560,
+      "path": "init.lisp",
+      "sha256": "fdabe9e2645290dc1d26f4cc119beafe8e5567f8ba41705223cb3b79641f15d7"
+    },
+    {
+      "bytes": 3307,
+      "path": "model/document.lisp",
+      "sha256": "8811b2d825c7c3c3cd43719747b2ac620bac2f53492c02761c738b12583bce76"
+    },
+    {
+      "bytes": 4972,
+      "path": "model/search.lisp",
+      "sha256": "4f3b8c668aee33f7080a2b6e9e94911808972552496990765238e232b146829d"
+    },
+    {
+      "bytes": 9503,
+      "path": "model/workspace.lisp",
+      "sha256": "2594bd88fbed2dfff3923575dfc7c7c94979cbc83be1d0c0b6eda002d7c3cc51"
+    },
+    {
+      "bytes": 10038,
+      "path": "tests/README.md",
+      "sha256": "355a3ac0e440562b4cfe86a06ee68ce73932ea11d528050c8eaeb328f20b3d01"
+    },
+    {
+      "bytes": 9326,
+      "path": "tests/editing.lisp",
+      "sha256": "19a73d26098633c6c1a9e84c377e3fd636bacf4c16d4a7f89a84396103949607"
+    },
+    {
+      "bytes": 13217,
+      "path": "tests/files.lisp",
+      "sha256": "283867077d675494c06026ad87dd585748aee06285f7d94638262eb13bd643c3"
+    },
+    {
+      "bytes": 9075,
+      "path": "tests/scale.lisp",
+      "sha256": "01c632c35710d2c32581132e6e15b85d1f5a3dd068c12d46b985f7be6926b174"
+    },
+    {
+      "bytes": 9485,
+      "path": "tests/search.lisp",
+      "sha256": "fe9ebec37088e6686153f52ce29bef24840ed55fa01880669925b1ccfc8658a4"
+    },
+    {
+      "bytes": 4431,
+      "path": "tests/shell.lisp",
+      "sha256": "5ac57ff337cff6a3358bb39486c9bc505315a1764c1a92e0d7b511ed84667456"
+    },
+    {
+      "bytes": 5744,
+      "path": "tests/syntax-scale.lisp",
+      "sha256": "6849f3b9b757eb61b958ae0913527836c7ae5c10ab2edbba7a85fb55e069f631"
+    },
+    {
+      "bytes": 16031,
+      "path": "tests/workspace.lisp",
+      "sha256": "c30846d8b05a994badc300bd5d4914e622f62ab07146c1837a2981cb52c3239f"
+    },
+    {
+      "bytes": 398,
+      "path": "tests.lisp",
+      "sha256": "5c9a4893c42b5735245fdc9132cfdb13af7c7655cea81c98a409d77680bce860"
+    }
+  ],
+  "sourceDirectory": "util/edit",
+  "sourceHead": "81483945e58bb0147660b557dd04d9c04cfcdef7",
+  "sourceRepository": "treytomes/lisp-wdos"
+}

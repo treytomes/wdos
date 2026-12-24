@@ -17,7 +17,7 @@ await check('utility inventory and page/offline/site/editor packaging include al
   const expected = ['init.lisp', 'bfxr-core.lisp', 'sfx.lisp', 'README.md',
     ...readdirSync(new URL('../usr/util/bfxr/support/', import.meta.url)).map(name => 'support/' + name)]
     .map(name => 'usr/util/bfxr/' + name).sort();
-  assert.deepEqual([...COG_UTILITIES].sort(), expected);
+  assert.deepEqual(COG_UTILITIES.filter(file => file.startsWith('usr/util/bfxr/')).sort(), expected);
   const worker = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   for (const file of COG_UTILITIES) {
     assert.equal(utilityPath(file), '/' + file);

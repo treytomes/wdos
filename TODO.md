@@ -6,6 +6,8 @@ Desktop-specific work remains in [TODO-TAURI.md](TODO-TAURI.md).
 
 Related roadmaps: [console editor](docs/editor-roadmap.md),
 [VS Code workbench](TODO-EXT.md) and [desktop/PWA](TODO-TAURI.md).
+Shared EDIT application migration is tracked in
+[#25](https://github.com/treytomes/wdos/issues/25).
 
 The current system is cog-lisp in a compiled worker, with a reference evaluator,
 a case-sensitive restricted VFS, a CP4378×12 console and eight graphics layers.
@@ -171,3 +173,6 @@ track does not replace the current compiled worker or imply a wholesale rewrite.
   DONE, separate from G4 application text events.
 - `/bin/man` may wrap existing `documentation`/`documentation-category` as a normal
   Lisp program. It is optional shell convenience, not a missing language primitive.
+- Auto-complete in the REPL.  Maybe a tab-completion mechanism of some kind, using a dimmer text color for a potential match?
+- It would be helpful if the drop-down list for selecting a "/home" mount in the `wdos` toolbar remembered recently used folders.
+- We can only seem to run 1 instance of Tauri `wdos` at a time right now.  I'd like to enable multiple instances.

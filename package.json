@@ -15,6 +15,7 @@
     "package-app": "node tools/package-app.mjs",
     "compiler": "node tools/build-compiler.mjs",
     "paces": "node tools/paces-run.mjs",
+    "verify": "node tools/verify.mjs",
     "typecheck": "tsc --noEmit",
     "tauri:dev": "node tools/tauri.mjs dev",
     "tauri:build": "node tools/tauri.mjs build",

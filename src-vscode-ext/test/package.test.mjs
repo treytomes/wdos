@@ -7,6 +7,28 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { temporaryDirectory } from './fixtures.mjs';
 
+test('packaged EDIT resolves from the fingerprinted bundled runtime without a sibling source mount', async () => {
+  const { Runtime, defaultRoot } = await import('../dist/runtime.mjs');
+  const { COG_UTILITIES } = await import('../runtime/src/cog/utilities.js');
+  assert.equal(defaultRoot, fileURLToPath(new URL('../runtime', import.meta.url)));
+  const files = COG_UTILITIES.filter(name => name.startsWith('usr/util/edit/'));
+  assert.equal(files.length, 12);
+  for (const name of files) {
+    assert.deepEqual(await fs.readFile(new URL('../runtime/' + name, import.meta.url)),
+      await fs.readFile(new URL('../../' + name, import.meta.url)));
+  }
+  const runtime = new Runtime();
+  try {
+    await runtime.boot();
+    assert.equal(runtime.root, defaultRoot);
+    const loaded = await runtime.evaluate('(load "/usr/util/edit/init.lisp")', 120000);
+    assert.equal(loaded.suspended, false);
+    assert.doesNotMatch(loaded.output, /error:/u);
+    const result = await runtime.evaluate('(and (procedure? edit-run!) (not (ui-current-application)))');
+    assert.match(result.output, /#t/u);
+  } finally { await runtime.close(); }
+});
+
 test('bundled MCP launcher works outside the extension cwd and returns semantic tools', async () => {
   const folder = await temporaryDirectory('wdos-packaged-mcp-');
   await fs.writeFile(resolve(folder, 'wdos.project.json'), JSON.stringify({ format: 1 }));
