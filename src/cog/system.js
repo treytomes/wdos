@@ -158,6 +158,26 @@ export class HostFiles {
   #eventInterrupted = false;
   #frameInterrupted = false;
   #bitmapInterrupted = false;
+  #quotaThrough = -1;
+  #quotaFailed = false;
+  /** @type {number | null} */
+  #quotaUpload = null;
+
+  // Only abandon an upload opened by this datum. Already published planes
+  // and prior owners remain untouched.
+  #cancelQuota() {
+    const store = this.#host._graphics.bitmaps;
+    if (this.#quotaUpload !== null && store.upload?.id === this.#quotaUpload)
+      store.finish(this.#quotaUpload, false);
+    this.#quotaUpload = null;
+    this.#host.cancelBitmapFiles();
+  }
+  /** @param {string} reason */
+  #refuseQuota(reason) {
+    this.#quotaFailed = true;
+    this.#cancelQuota();
+    throw new CogError(`bitmap: reference replay ${reason}`);
+  }
   /** @type {boolean[]} whether each datum barrier had acquired its private fd */
   #flushes = [];
   #flushCursor = 0;
@@ -200,6 +220,9 @@ export class HostFiles {
     this.#eventInterrupted = false;
     this.#frameInterrupted = false;
     this.#bitmapInterrupted = false;
+    this.#quotaThrough = -1;
+    this.#quotaFailed = false;
+    this.#quotaUpload = null;
     this.#portUndo.clear();
     this.#log = [];
     this.#lines = [];
@@ -311,7 +334,9 @@ export class HostFiles {
       (/** @type {number[]} */ ([SYSCALL.control, SYSCALL.write_file, SYSCALL.close, SYSCALL.read, SYSCALL.seek])).includes(number);
     const pcm = audio && number === SYSCALL.write_file && first === this.#audioFd && this.#audioTransfer
       ? this.audioPCMIdentity(this.#host.memory.readBytes(second,third)) : null;
-    const input = number === SYSCALL.control ? this.#host.memory.readBytes(third, fourth).slice() :
+    const quota = number === SYSCALL.graphics && (first === 15 || first === 16);
+    const input = quota ? this.#host.memory.readBytes(second, third).slice() :
+      number === SYSCALL.control ? this.#host.memory.readBytes(third, fourth).slice() :
       number === SYSCALL.write_file ? pcm !== null ? null :
         audio ? Object.freeze(Array.from(this.#host.memory.readBytes(second,third),BigInt)) :
           this.#host.memory.readBytes(second, third).slice() :
@@ -323,6 +348,16 @@ export class HostFiles {
        third >= 12 && [207, 208].includes(new DataView(this.#host.memory.readBytes(second, third).slice().buffer).getUint32(4, true))
        ? this.#host.memory.readBytes(second, third).slice() : null;
     const old = this.#log[this.#cursor];
+    // Do not truncate a replay prefix leading to an allocation, even if
+    // divergence occurs on a different syscall before that allocation.
+    if (this.#quotaFailed && quota) this.#refuseQuota('already refused');
+    if (old && (quota || this.#cursor <= this.#quotaThrough) &&
+        (old.number !== number || !old.args.every((v,i) => v === args[i]) ||
+        (old.input !== null && (input === null || old.input.length !== input.length ||
+          old.input.some((v,i) => Number(v) !== Number(input[i]))))))
+      this.#refuseQuota('diverged');
+    if (quota && (this.#stuck || (!old && (this.#log.length >= LINE_CALLS || this.#logged + 2 * third > LINE_BYTES))))
+      this.#refuseQuota('capacity exhausted');
     if (this.#clipboardLocked) {
       if (old && (old.number!==number || !old.args.every((v,i)=>v===args[i]) ||
           (old.input!==null && (input===null || old.input.length!==input.length || old.input.some((v,i)=>Number(v)!==Number(input[i]))))))
@@ -388,9 +423,14 @@ export class HostFiles {
       // The line did not make the same call this time: what the log holds from
       // here on belongs to another path through the line, so it goes.
       this.#log.length = this.#cursor;
-      this.#logged = this.#log.reduce((sum, call) => sum + (call.bytes?.length ?? 0), 0);
+      this.#logged = this.#log.reduce((sum, call) => sum + (call.bytes?.length ?? 0) +
+        (call.number === SYSCALL.graphics && (call.args[0] === 15 || call.args[0] === 16) ? call.input?.length ?? 0 : 0), 0);
     }
 
+    if (quota) {
+      this.#quotaThrough = this.#cursor;
+      this.#logged += third; // input identity; room for the reply checked above
+    }
     const answer = this.#host.syscall(number, first, second, third, fourth);
     if (pcm !== null && answer > 0) this.#audioTransferOffset += answer;
     if (audio && number === SYSCALL.control) {
@@ -933,7 +973,7 @@ export class HostFiles {
 
   /** @param {number} target borrowed ID @param {number} operation text/pixel operation
    * @param {import('./values.js').Value} value byte vector @returns {import('./values.js').Value} byte reply */
-  graphicsTextCall(target, operation, value) {
+  graphicsTextCall(target, operation, value, preference = 64) {
     if (!Array.isArray(value) || value.some((v) => typeof v !== 'bigint' || v < 0n || v > 255n) ||
         value.length > ([210,421,429,432].includes(operation) ? 2992 : 1100)) throw new CogError('graphics: invalid text packet');
     if ([207,208].includes(operation)) throw new CogError('graphics: PNG files require the bitmap file bridge');
@@ -947,7 +987,7 @@ export class HostFiles {
       const size = v.getUint32(0,true)*v.getUint32(4,true)*4;
       // A chunk journals about three calls (measured: 22 chunks, 69 calls).
       if (this.#stuck || this.#log.length + 3*Math.ceil(size/2984)+8 > LINE_CALLS ||
-          this.#logged + size + 4096 > LINE_BYTES) throw new CogError('rgba->image: reference replay capacity exhausted');
+          this.#logged + size + 4096 > LINE_BYTES) { this.#cancelQuota(); throw new CogError('rgba->image: reference replay capacity exhausted'); }
     }
     if (operation === 420 && this.#cursor >= this.#log.length) {
       const bytes = Uint8Array.from(value.map(Number)), v = new DataView(bytes.buffer);
@@ -958,50 +998,72 @@ export class HostFiles {
     }
     if (resource && (this.#stuck || (this.#cursor >= this.#log.length &&
         (this.#log.length + 4 > LINE_CALLS || this.#logged + value.length + 8 > LINE_BYTES))))
-      throw new CogError('bitmap: reference replay capacity exhausted');
+      this.#refuseQuota('capacity exhausted');
     const mutation = [0, 5, 7, 15, 16, 17, 19, 100, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 206, 302,303,304,305,306,307,308,309,315,408,409,411,413,415,416,431].includes(operation);
     if (!mutation) this.flushConsole();
-    const packet = new Uint8Array(8 + value.length);
+    const allocation = [200,203,204,209,429].includes(operation);
+    const offset = allocation ? 4 : 0;
+    const packet = new Uint8Array(offset + 8 + value.length);
+    if (packet.length > 3000) throw new CogError('graphics: invalid allocation packet');
     const view = new DataView(packet.buffer);
-    view.setUint32(0, target, true);
-    view.setUint32(4, operation, true);
-    packet.set(value.map(Number), 8);
-    const op = mutation ? 13 : 12;
+    if (allocation) view.setUint32(0, preference, true);
+    view.setUint32(offset, target, true);
+    view.setUint32(offset + 4, operation, true);
+    packet.set(value.map(Number), offset + 8);
+    const op = allocation ? 15 : mutation ? 13 : 12;
     const entry = this.#log[this.#cursor];
     this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.graphics && entry.args[0] === op);
     this.#host.memory.writeBytes(this.#dataAt, packet);
     if (resource && (this.#stuck || (this.#cursor >= this.#log.length &&
         (this.#log.length + 1 > LINE_CALLS || this.#logged + packet.length > LINE_BYTES))))
-      throw new CogError('bitmap: reference replay capacity exhausted');
+      this.#refuseQuota('capacity exhausted');
     const status = this.#call(SYSCALL.graphics, op, this.#dataAt, packet.length);
     if (status < 0) throw new CogError('graphics: protected, stale or invalid drawing display request');
     if (status !== (mutation ? 0 : packet.length)) throw new CogError('graphics: invalid drawing display reply');
-    return mutation ? UNSPECIFIED : [...this.#host.memory.readBytes(this.#dataAt + 8, value.length)].map(BigInt);
+    if (operation === 209) this.#quotaUpload = new DataView(this.#host.memory.readBytes(this.#dataAt + offset + 16,4).slice().buffer).getUint32(0,true);
+    if (operation === 211 || operation === 212) this.#quotaUpload = null;
+    return mutation ? UNSPECIFIED : [...this.#host.memory.readBytes(this.#dataAt + offset + 8, value.length)].map(BigInt);
   }
   /** @param {number} op operation @param {number} target image ID @param {string} path resolved VM path */
-  bitmapFileCall(op, target, path) {
+  bitmapFileCall(op, target, path, preference = 64) {
     if (this.#bitmapInterrupted) {
       this.#bitmapInterrupted = false; this.#beforeControl(true); throw new Interrupt('interrupted');
     }
+    const offset = op === 207 ? 4 : 0;
+    const request = offset ? 15 : 12;
     const full = this.resolve(path), encoded = new TextEncoder().encode(full);
     const who = op === 207 ? 'load-image' : 'save-image';
     if (encoded.length > 1000 || full.includes('\0')) throw new CogError(`${who}: invalid/long path: ${path}`);
     if (this.#stuck || (this.#cursor >= this.#log.length &&
-        (this.#log.length + 4 > LINE_CALLS || this.#logged + encoded.length + 12 > LINE_BYTES)))
-      throw new CogError(`${who}: reference replay capacity exhausted: ${path}`);
+        (this.#log.length + 4 > LINE_CALLS || this.#logged + encoded.length + 12 + offset > LINE_BYTES)))
+      { this.#cancelQuota(); throw new CogError(`${who}: reference replay capacity exhausted: ${path}`); }
     this.flushConsole();
-    const packet = new Uint8Array(12 + encoded.length), view = new DataView(packet.buffer);
-    view.setUint32(0, target, true); view.setUint32(4, op, true); packet.set(encoded, 12);
+    const packet = new Uint8Array(offset + 12 + encoded.length), view = new DataView(packet.buffer, offset);
+    if (offset) new DataView(packet.buffer).setUint32(0, preference, true);
+    view.setUint32(0, target, true); view.setUint32(4, op, true); packet.set(encoded, offset + 12);
     const entry = this.#log[this.#cursor];
-    this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.graphics && entry.args[0] === 12);
+    this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.graphics && entry.args[0] === request);
     if (this.#stuck || (this.#cursor >= this.#log.length &&
         (this.#log.length + 1 > LINE_CALLS || this.#logged + packet.length > LINE_BYTES)))
-      throw new CogError(`${who}: reference replay capacity exhausted: ${path}`);
+      { this.#cancelQuota(); throw new CogError(`${who}: reference replay capacity exhausted: ${path}`); }
     this.#host.memory.writeBytes(this.#dataAt, packet);
-    const status = this.#call(SYSCALL.graphics, 12, this.#dataAt, packet.length);
+    const status = this.#call(SYSCALL.graphics, request, this.#dataAt, packet.length);
     if (status !== packet.length) throw new CogError(`${who}: PNG/file operation refused: ${path}`);
     const reply = this.#host.memory.readBytes(this.#dataAt, packet.length);
-    return BigInt(new DataView(reply.buffer, reply.byteOffset, reply.length).getUint32(8, true));
+    return BigInt(new DataView(reply.buffer, reply.byteOffset, reply.length).getUint32(offset + 8, true));
+  }
+  /** @param {number} preference */
+  bitmapLimit(preference) {
+    this.flushConsole();
+    const packet = new Uint8Array(4);
+    const view = new DataView(packet.buffer);
+    view.setUint32(0,preference,true);
+    this.#host.memory.writeBytes(this.#dataAt,packet);
+    if (this.#call(SYSCALL.graphics,16,this.#dataAt,4) !== 4) throw new CogError('bitmap-limit: unsupported request');
+    packet.set(this.#host.memory.readBytes(this.#dataAt,4));
+    const limit = view.getUint32(0,true);
+    if (limit < 1 || limit > preference) throw new CogError('bitmap-limit: invalid reply');
+    return BigInt(limit);
   }
   interruptBitmap() { this.#bitmapInterrupted = true; }
 
@@ -1323,17 +1385,27 @@ export function installSystem(interp, files) {
     return BigInt(files.audioWrite(Uint8Array.from(data,Number)));
   });
   interp.primitive('%graphics-call', 3, 3, ([request, target, value]) => files.graphicsCall(Number(request), Number(target), /** @type {import('./values.js').Value} */ (value)));
+  const bitmapKey = sym('bitmap-limit');
+  const bitmapPreference = () => {
+    const table = interp.globals.get(sym('*env*'))?.value;
+    if (table instanceof HashTable) for (const {key,value} of table.map.values()) {
+      if (key === bitmapKey) return typeof value === 'bigint' && value >= 1n && value <= 256n ? Number(value) : 64;
+    }
+    return 64;
+  };
+  interp.primitive('bitmap-limit', 0, 0, () => files.bitmapLimit(bitmapPreference()));
   interp.primitive('%graphics-text-call', 3, 3, ([target, operation, value]) => {
     if (typeof target !== 'bigint' || target < 1n || target > 0xffffffffn ||
         typeof operation !== 'bigint' || operation < 0n || operation > 0xffffffffn)
       throw new CogError('graphics: invalid drawing target or operation');
-    return files.graphicsTextCall(Number(target), Number(operation), /** @type {import('./values.js').Value} */ (value));
+    return files.graphicsTextCall(Number(target), Number(operation), /** @type {import('./values.js').Value} */ (value),
+      [200n,203n,204n,209n,429n].includes(operation) ? bitmapPreference() : 64);
   });
   interp.primitive('%bitmap-file-call', 3, 3, ([op, target, name]) => {
     if (typeof op !== 'bigint' || (op !== 207n && op !== 208n) ||
         typeof target !== 'bigint' || target < 1n || target > 0xffffffffn || !(name instanceof MString))
       throw new CogError('bitmap file: invalid operation, ID or path');
-    return files.bitmapFileCall(Number(op), Number(target), interp.resolvePath(name.text));
+    return files.bitmapFileCall(Number(op), Number(target), interp.resolvePath(name.text), op === 207n ? bitmapPreference() : 64);
   });
   interp.defineGlobal(sym('internal-time-units-per-second'), 1000n);
   interp.primitive('get-internal-real-time', 0, 0, () => files.realTime());
@@ -1385,6 +1457,7 @@ export function installSystem(interp, files) {
   const env = new HashTable('eq');
   const key = sym('tab-width');
   env.map.set(key, { key, value: 8n });
+  env.map.set(bitmapKey, {key:bitmapKey, value:64n});
   interp.defineGlobal(sym('*env*'), env);
   /**
    * @param {string} who the procedure

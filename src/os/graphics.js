@@ -17,18 +17,18 @@ export const GRAPHICS = Object.freeze({
   layer: 0, mode: 1, setMode: 2, alpha: 3, setAlpha: 4, color: 5, setColor: 6,
   backdrop: 7,
   defer: 8, batch: 9, flush: 10, reset: 11,
-  text: 12, deferText: 13, batchText: 14,
+  text: 12, deferText: 13, batchText: 14, bitmapAllocation: 15, bitmapLimit: 16,
 });
 export const GRAPHICS_BATCH_BYTES = 3000;
 
 export class Graphics {
   /** @param {import('../display/manager.js').DisplayManager | null} manager binding
    * @param {import('../display/display.js').Display | null} [console=null] protected terminal object */
-  constructor(manager, console = null) {
+  constructor(manager, console = null, maxBitmapEntries = 256) {
     this.manager = manager;
     this.console = console;
     this.nextId = 1;
-    this.bitmaps = new Bitmaps();
+    this.bitmaps = new Bitmaps(maxBitmapEntries);
     this.sprites = new Sprites(this.bitmaps);
     this.tiles = new Tiles(this.bitmaps);
     this.displays = new Displays(this);
@@ -111,6 +111,19 @@ export class Graphics {
     this.submit();
     if (this.failure !== 0) { const status = this.failure; this.failure = 0; return status; }
     try {
+      if (request === GRAPHICS.bitmapLimit || request === GRAPHICS.bitmapAllocation) {
+        if (packet.length < 4 || packet.length > GRAPHICS_BATCH_BYTES) return STATUS.invalid;
+        const view = new DataView(packet.buffer, packet.byteOffset, packet.length);
+        const limit = this.bitmaps.effective(view.getUint32(0,true));
+        if (request === GRAPHICS.bitmapLimit) {
+          if (packet.length !== 4) return STATUS.invalid;
+          view.setUint32(0,limit,true);
+        } else {
+          if (packet.length < 12 || ![200,203,204,209,429].includes(view.getUint32(8,true))) return STATUS.invalid;
+          this.prepare(GRAPHICS.text, packet.subarray(4), limit)();
+        }
+        return packet.length;
+      }
       const effect = this.prepare(request, packet);
       effect();
       if (request === GRAPHICS.text) {
@@ -125,7 +138,7 @@ export class Graphics {
   }
   /** Validate everything before creating an effect.
    * @param {number} request operation @param {Uint8Array} packet payload @returns {() => void} effect */
-  prepare(request, packet) {
+  prepare(request, packet, limit = 64) {
     if (request === GRAPHICS.text) {
       if (packet.length < 8) throw new Error('graphics unavailable');
       const view = new DataView(packet.buffer, packet.byteOffset, packet.length);
@@ -139,7 +152,7 @@ export class Graphics {
           if (!(layer instanceof TileDisplay) || layer === this.console) throw new Error('not a tile display');
           display = layer;
         }
-        return this.tiles.prepare(target,op,packet.subarray(8),display);
+        return this.tiles.prepare(target,op,packet.subarray(8),display,limit);
       }
       if (op >= SPRITE.make && op <= SPRITE.clear) {
         if (this.manager === null) throw new Error('sprite renderer unavailable');
@@ -152,7 +165,7 @@ export class Graphics {
         return this.sprites.prepare(target, op, packet.subarray(8), display);
       }
       if ((op >= BITMAP.make && op <= BITMAP.release) || (op >= BITMAP.begin && op <= BITMAP.cancel))
-        return this.prepareBitmap(target, op, packet.subarray(8));
+        return this.prepareBitmap(target, op, packet.subarray(8), limit);
       if (this.manager === null) throw new Error('graphics unavailable');
       const display = this.resolve(target);
       if (display instanceof TileDisplay && [100,113,114].includes(op)) {
@@ -252,25 +265,25 @@ export class Graphics {
   /** Small synchronous replies are journaled by the existing graphics boundary.
    * @param {number} target ID (make uses sentinel 1) @param {number} op operation
    * @param {Uint8Array} packet payload @returns {() => void} effect */
-  prepareBitmap(target, op, packet) {
+  prepareBitmap(target, op, packet, limit = 64) {
     const view = new DataView(packet.buffer, packet.byteOffset, packet.length);
     if (op === BITMAP.make) {
       if (target !== 1 || packet.length !== 16 || view.getUint32(12, true) !== 0) throw new Error('invalid image creation');
       const width = view.getUint32(0, true), height = view.getUint32(4, true);
-      this.bitmaps.room(width, height);
+      this.bitmaps.room(width, height, limit);
       const color = packet.slice(8, 12);
       return () => {
         const data = new Uint8ClampedArray(width * height * 4);
         for (let at = 0; at < data.length; at += 4) data.set(color, at);
-        view.setUint32(12, this.bitmaps.add({ width, height, data }), true);
+        view.setUint32(12, this.bitmaps.add({ width, height, data }, limit), true);
       };
     }
     if (op === BITMAP.begin) {
       if (target !== 1 || packet.length !== 12 || view.getUint32(8, true) !== 0) throw new Error('invalid image upload');
       const width = view.getUint32(0, true), height = view.getUint32(4, true);
-      this.bitmaps.room(width, height);
+      this.bitmaps.room(width, height, limit);
       if (this.bitmaps.upload) throw new Error('an image upload is already open');
-      return () => { view.setUint32(8, this.bitmaps.begin(width, height), true); };
+      return () => { view.setUint32(8, this.bitmaps.begin(width, height, limit), true); };
     }
     if (op === BITMAP.append) {
       if (target !== 1 || packet.length < 12 || (packet.length - 8) % 4 !== 0 || packet.length - 8 > UPLOAD_CHUNK)
@@ -290,12 +303,12 @@ export class Graphics {
       if (packet.length !== 20 || view.getUint32(16, true) !== 0) throw new Error('invalid image region');
       const x = view.getInt32(0, true), y = view.getInt32(4, true);
       const width = view.getInt32(8, true), height = view.getInt32(12, true);
-      this.bitmaps.room(width, height);
+      this.bitmaps.room(width, height, limit);
       let source;
       if (op === BITMAP.region) source = this.bitmaps.get(target);
       else if(target>=0x10000000&&target<0x20000000){
         const capture=this.displays.capture(target);
-        return ()=>{view.setUint32(16,this.bitmaps.region(capture(),x,y,width,height),true);};
+        return ()=>{view.setUint32(16,this.bitmaps.region(capture(),x,y,width,height,limit),true);};
       } else {
         const entry = this.handles.get(target);
         if (!entry || !this.manager || entry.index === 3 || this.manager.generation(entry.index) !== entry.generation)
@@ -305,7 +318,7 @@ export class Graphics {
         bitmapSize(display.width, display.height);
         source = { width: display.width, height: display.height, data: display._data };
       }
-      return () => { view.setUint32(16, this.bitmaps.region(source, x, y, width, height), true); };
+      return () => { view.setUint32(16, this.bitmaps.region(source, x, y, width, height, limit), true); };
     }
     const image = this.bitmaps.get(target);
     if (op === BITMAP.size && packet.length === 8)

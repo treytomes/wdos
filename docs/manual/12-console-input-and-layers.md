@@ -1936,8 +1936,14 @@ origins and transparent padding without modifying or aliasing the source.
 Pixel-display snapshots contain only that display's buffer, not other layers,
 the console or a composited page; whole-layer alpha and focus suppression are not
 applied to readback. Bitmap `image-region`/pixel readback need no canvas.
-Each Host permits64 images and32MiB total image backing, including images whose
-Lisp aliases have been dropped. Quota/validation refusal allocates no image.
+Each session initially allows 64 images, subject to the Host maximum. Use
+`(hash-table-set! *env* 'bitmap-limit 256)` to request up to 256 and
+`(bitmap-limit)` to query the enforced count (see [Chapter 2](02-the-prompt.md)).
+Live, retained and reserved backing counts once per plane, even after dropping
+Lisp aliases. The separate 32 MiB ceiling still applies. Lowering the count does
+not evict images or revoke a pending reservation. Existing images can be drawn
+and released, but new allocations (including temporary captures) must wait until
+the charged count falls below the effective limit. Quota/validation refusal allocates no image.
 Creation, bitmap crops and queries need no drawing surface; display snapshots
 and drawing need a real pixel display, not estimated console geometry.
 
@@ -2000,7 +2006,7 @@ row by row from the top left. Alpha is straight, not premultiplied: `(255 0 0
 
 The result is an ordinary image: it draws, crops, makes sprites and tile sets,
 saves as PNG and must be released, as `make-image`'s does, and it counts
-against the same 64-image, 32 MiB quota. The bytes are copied, so changing
+against the same session image count and 32 MiB quota. The bytes are copied, so changing
 the bytevector afterwards does not change the image.
 
 - The bytevector must hold exactly `width`×`height`×4 bytes; a vector of
@@ -2066,7 +2072,7 @@ At most four unfinished transactions share a JS module realm, including cancelle
 jobs awaiting native completion: replacement Hosts cannot accumulate an unlimited
 number of abandoned native decodes. Native `createImageBitmap` has no cancel API;
 its late bitmap is closed, never published, and its slot is retained until then.
-Decoded backing reserves the ordinary64-image/32MiB quota before decode.
+Decoded backing reserves the session image-count and 32 MiB quota before decode.
 Encoded/raw/native readback/staging costs are separately bounded by the format
 limits and a conservative64MiB per-transaction staging envelope, not sent into
 Wasm. Private provider I/O uses at most64KiB chunks; the reference reply journal
@@ -2169,7 +2175,7 @@ Each Host permits256 sprite entries, including released sprites still attached.
 Sprites share immutable bitmap planes rather than duplicating them. Released
 image authority is stale immediately (including `sprite-image` aliases), but
 existing sprites retain the plane until their dependency is replaced/disposed.
-That retained plane still counts against the **same64 images/32MiB** bitmap
+That retained plane still counts against the **same session count and 32 MiB** bitmap
 quota. Getter wrappers are aliases, not guaranteed `eq?` to the original.
 Replacement validates/retains the new source before dropping the old one.
 `release-sprite!` disposes a detached sprite immediately; an attached released
@@ -2326,7 +2332,7 @@ work and consume the first deferred error once. The unchanged reference journal
 is256 calls/1MiB; whole maps reserve their call/byte budget before staging.
 
 A Host permits64 sets, including released attached sets. Image planes share the
-existing64-image/32MiB quota, including released retained planes; no plane is
+session image-count and 32MiB quota, including released retained planes; no plane is
 duplicated for a set. Replacement retains the new dependency before dropping
 the old. Released set aliases cannot query/re-attach/release, but existing layer
 reserves stay renderable until `set-display-tile-set! d #f`, replacement or reset.
@@ -2465,8 +2471,8 @@ keep F4/F5/F6 shared retained-plane behavior without new copies.
 Implicit display-source consumers synchronously capture a temporary owned
 bitmap and release it on unwind after the consumer accepts its own dependency.
 That release drains pending draws/setters. It costs one bitmap quota entry while
-live; sprites/sets keep the released retained plane under the existing64-image/
-32MiB quota. Their source-image getters return **stale bitmap aliases** for this
+live; sprites/sets keep the released retained plane under the session image-count and
+32 MiB quota. Their source-image getters return **stale bitmap aliases** for this
 implicit snapshot, not authority over the mutable display. Explicit snapshots
 let the caller keep a live queryable bitmap. Failed consumer/source/PNG operations
 release temporary ownership; existing dependencies remain unchanged.

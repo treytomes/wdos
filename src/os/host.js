@@ -8,6 +8,7 @@
  * arguments, integer results.
  */
 
+import { bitmapMaximum } from './bitmap.js';
 import { OPEN, STATUS } from '../fs/status.js';
 import { expandHome, normalize } from '../fs/path.js';
 import { READ_LINE, SYSCALL } from './abi.js';
@@ -92,8 +93,10 @@ function hasRoomAtCaret(console) {
  * it may ask for.
  */
 export class Host {
+  get maxBitmapEntries() { return this._graphics.bitmaps.maximum; }
   /**
    * @param {object} options what the host is wired to
+   * @param {number} [options.maxBitmapEntries] immutable per-Host maximum, default 256
    * @param {import('./memory.js').Memory} options.memory the machine's linear memory
    * @param {Terminal} options.terminal where `write` and `clear` go
    * @param {Screen | null} [options.screen] the grid the kernel presents through
@@ -102,7 +105,9 @@ export class Host {
    * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem this machine's handles belong to
    * @throws {TypeError} when the terminal cannot print
    */
-  constructor({ memory, terminal, screen = null, page = null, now = () => performance.now(), vfs = null }) {
+  constructor(options) {
+    const maxBitmapEntries = bitmapMaximum(options);
+    const { memory, terminal, screen = null, page = null, now = () => performance.now(), vfs = null } = options;
     if (!terminal || typeof terminal.print !== 'function') {
       throw new TypeError('a host needs a terminal with print(text)');
     }
@@ -110,7 +115,7 @@ export class Host {
     this._terminal = terminal;
     this._screen = screen;
     this._page = page;
-    this._graphics = new Graphics(terminal instanceof Display ? terminal._manager : null, terminal instanceof Display ? terminal : null);
+    this._graphics = new Graphics(terminal instanceof Display ? terminal._manager : null, terminal instanceof Display ? terminal : null, maxBitmapEntries);
     this._now = now;
     const terminalDecoder = new TextDecoder();
     this._terminalControl = createTerminalControl(terminal);
@@ -251,6 +256,11 @@ export class Host {
         if (!Number.isSafeInteger(second) || !Number.isSafeInteger(third) || second < 0 || third < 0 ||
             third > 3000 || second + third > this._memory.byteLength) return STATUS.invalid;
         const packet = this._memory.readBytes(second, third).slice();
+        if (first === 15 && packet.length >= 16 && new DataView(packet.buffer).getUint32(8,true) === 207) {
+          const limit = new DataView(packet.buffer).getUint32(0,true);
+          if (limit < 1 || limit > 256) return STATUS.invalid;
+          return this._bitmapFile(second, packet, 4, limit);
+        }
         if (first === 12 && packet.length >= 12 && [207, 208].includes(new DataView(packet.buffer).getUint32(4, true)))
           return this._bitmapFile(second, packet);
         const status = this._graphics.call(first, packet);
@@ -1238,21 +1248,21 @@ export class Host {
 
   /** Owned high-level PNG request, joined once and delivered into retry memory.
    * @param {number} address reply address @param {Uint8Array} packet owned request */
-  _bitmapFile(address, packet) {
-    const view = new DataView(packet.buffer);
+  _bitmapFile(address, packet, offset = 0, limit = 64) {
+    const view = new DataView(packet.buffer, offset);
     const op = view.getUint32(4, true), target = view.getUint32(0, true);
     let path;
     try {
-      if (packet.length > 1012 || !target || view.getUint32(8, true) !== 0) return STATUS.invalid;
-      path = new TextDecoder('utf-8', { fatal:true }).decode(packet.subarray(12));
+      if (packet.length - offset > 1012 || !target || view.getUint32(8, true) !== 0) return STATUS.invalid;
+      path = new TextDecoder('utf-8', { fatal:true }).decode(packet.subarray(12 + offset));
       if (!path || path.includes('\0') || (!path.startsWith('/') && path !== '~' && !path.startsWith('~/'))) return STATUS.invalid;
       path = normalize(expandHome(path));
     } catch { return STATUS.invalid; }
-    const key = `bitmap:${op}:${target}:${address}:${path}`;
+    const key = `bitmap:${offset}:${limit}:${op}:${target}:${address}:${path}`;
     return this._join(key, entry => {
       if (this._graphics.call(10, new Uint8Array()) < 0) return STATUS.invalid;
       try {
-        const started = this.bitmapFiles.begin(op, target, path);
+        const started = this.bitmapFiles.begin(op, target, path, limit);
         entry.deliver = status => {
           if (status > 0) {
             view.setUint32(8, this.bitmapFiles.accept(started.transaction), true);

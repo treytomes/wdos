@@ -539,7 +539,7 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 
 (*env* "The system" value
   "*env*"
-  "The VM environment hash table, keyed by symbols. tab-width controls console tab stops; defaults and user settings are loaded at reboot. Interactive changes last for the session.")
+  "The VM environment hash table, keyed by symbols. tab-width controls console tab stops; bitmap-limit requests a session image count (default 64); defaults and user settings are loaded at reboot. Interactive changes last for the session.")
 
 (clear "The system" procedure
   "(clear)"
@@ -646,7 +646,7 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 (fill-ellipse "The system" procedure "(fill-ellipse handle x0 y0 x1 y1 [color])"
   "Native filled ellipse in clipped opposite inclusive corner bounds, either order, using the pen or optional standard color. Degenerate radii plot the rounded centre. Signed 32-bit exact coordinates. Batched; returns no value.")
 (rgba->image "The system" procedure "(rgba->image width height bytes)"
-  "Owned immutable bitmap made from a bytevector of exactly width*height*4 straight-alpha RGBA bytes, row by row from the top left; the bytes are copied. Same limits and 64-image/32 MiB quota as make-image; release with release-image!. Sent as a staged upload that publishes only when complete, so an error or unwind leaves no image. In the reference evaluator one datum uploads at most about 240 KB (240x240). Session images refuse reachable bitmaps.")
+  "Owned immutable bitmap made from a bytevector of exactly width*height*4 straight-alpha RGBA bytes, row by row from the top left; the bytes are copied. Same limits and session image-count and 32 MiB limits as make-image; release with release-image!. Sent as a staged upload that publishes only when complete, so an error or unwind leaves no image. In the reference evaluator one datum uploads at most about 240 KB (240x240). Session images refuse reachable bitmaps.")
 (draw-circle "The system" procedure "(draw-circle handle cx cy r [color])"
   "Midpoint circle outline of exact radius 0 to 65536 around (cx, cy), with the pen or optional standard color. Rasterized in Lisp and clipped to the buffer, so each pixel blends once and a circle crossing an edge keeps its shape. Signed 32-bit exact coordinates. Batched; returns no value.")
 (fill-circle "The system" procedure "(fill-circle handle cx cy r [color])"
@@ -664,7 +664,7 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 (scroll-y! "The system" procedure "(scroll-y! handle amount)"
   "Move pixel contents down/up in pixels, or tile cells down/up in rows, using signed32 exact amount. Pixel gaps become transparent RGBA zero; shifts at least height clear. Tile cells crossing the negative edge are discarded; off-bottom cells remain. Positive coordinate overflow refuses. Keeps pen/layer alpha. Batched; no value.")
 (make-image "The system" procedure "(make-image width height [color])"
-  "Create an immutable owned bitmap image, transparent RGBA zero by default, or filled with a standard color including hidden RGB. Exact positive dimensions, at most 4096/axis and 4194304 pixels. Per Host: 64 images and 32 MiB backing. Available without a drawing surface. Explicitly release with release-image!; live and stale wrappers refuse session images. This is not save/restore and does not read a PNG.")
+  "Create an immutable owned bitmap image, transparent RGBA zero by default, or filled with a standard color including hidden RGB. Exact positive dimensions, at most 4096/axis and 4194304 pixels. Default 64 images; bitmap-limit reports the effective count. The Host also enforces 32 MiB of backing. Available without a drawing surface. Explicitly release with release-image!; live and stale wrappers refuse session images. This is not save/restore and does not read a PNG.")
 (image? "The system" procedure "(image? value)"
   "True for a canonical bitmap image wrapper, including released/stale wrappers. Does not test Host liveness. Same-named user record types are not images.")
 (image-width "The system" procedure "(image-width image)"
@@ -678,7 +678,7 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 (draw-image "The system" procedure "(draw-image pixel-handle image x y [width height [sx sy sw sh]])"
   "Nearest-neighbor source-over draw onto a pixel display. Accepts immutable bitmap inputs or bounded portable snapshots of owned displays; self-source is isolated. Bitmap full rectangles batch as44-byte commands. Implicit display snapshots capture/release synchronously, so explicitly capture once for efficient repeated reuse. Origin/positive-size rectangles, signed32 destination and nonnegative source origins, make-image size limits. Outside-source samples skip; destination clips without rescaling. No value; preserves pen/layer alpha.")
 (release-image! "The system" procedure "(release-image! image)"
-  "Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Sprites retain shared backing until their last dependency is removed, counted against the same64-image/32MiB quotas. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images.")
+  "Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Sprites retain shared backing until their last dependency is removed, counted against the same session count and 32 MiB quotas. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images.")
 (load-image "The system" procedure "(load-image path)"
   "Read a PNG through the restricted VM filesystem and return an owned immutable bitmap. Relative paths follow the active source file then cwd; leading ~/ expands to /home; paths are case-sensitive. PNG8 noninterlaced gray/RGB/indexed/gray-alpha/RGBA, validated signature/chunks/CRC/inflation; <=8MiB encoded, 256 chunks, 4096/axis and1048576 pixels. Native createImageBitmap follows bounded portable preflight when available; color-space/premultiply readback can differ from Node straight RGBA. No fetch/native path bypass. Errors name the path. One bounded private transaction per Host, small journaled ID reply; release-image! required. Not a saved session.")
 (save-image "The system" procedure "(save-image image path)"
@@ -734,7 +734,7 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 (release-sprite! "The system" procedure "(release-sprite! sprite)"
   "Invalidate every alias once. Detached sprites dispose immediately; existing native display attachments retain backing until display-clear-sprites!, reset or teardown. Released aliases cannot remove/re-add/query. All live/stale roots refuse session writer/reader. Successful restore/halt/reboot clean resources; ordinary errors and refused restore preserve committed state. Synchronous barrier; no value.")
 (make-tile-set "The system" procedure "(make-tile-set image width height)"
-  "Create an owned tile set retaining a shared live bitmap or immutable portable snapshot of an owned display. Exact positive source tile dimensions, at most4096/axis and4194304 pixels. Later source display edits/release do not change the set; implicit snapshot aliases are stale after temporary release.64 sets include released attachments and share64-image/32MiB retained backing quota. Explicit release-tile-set!; bitmap-only CPU geometry needs no renderer. All live/stale wrappers refuse session images.")
+  "Create an owned tile set retaining a shared live bitmap or immutable portable snapshot of an owned display. Exact positive source tile dimensions, at most4096/axis and4194304 pixels. Later source display edits/release do not change the set; implicit snapshot aliases are stale after temporary release.64 sets include released attachments and share the session count and 32 MiB retained backing quota. Explicit release-tile-set!; bitmap-only CPU geometry needs no renderer. All live/stale wrappers refuse session images.")
 (tile-set? "The system" procedure "(tile-set? value)"
   "Canonical tile-set wrapper predicate, including stale/released values; not liveness.")
 (tile-set-image "The system" procedure "(tile-set-image tiles)"
@@ -744,7 +744,7 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 (tile-set-dimensions "The system" procedure "(tile-set-dimensions tiles)"
   "Fresh (columns rows) of whole tiles in the source. Each axis is max(1,floor(image-axis/tile-axis)); partial trailing tiles are omitted except that a larger-than-source tile still has index0.")
 (release-tile-set! "The system" procedure "(release-tile-set! tiles)"
-  "Drain earlier mutations/errors, invalidate all aliases once, return no value. Attached display reserves retain the set and shared image until replacement/removal/reset; detached released sets collect immediately. Same64-image/32MiB backing quota counts retained released planes. Second release refuses. No GC finalizers.")
+  "Drain earlier mutations/errors, invalidate all aliases once, return no value. Attached display reserves retain the set and shared image until replacement/removal/reset; detached released sets collect immediately. The same session count and 32 MiB backing quota counts retained released planes. Second release refuses. No GC finalizers.")
 (display-tile-set "The system" procedure "(display-tile-set tile-handle)"
   "Alias of the attached tile set or #f, possibly stale after release; not new ownership.")
 (set-display-tile-set! "The system" procedure "(set-display-tile-set! tile-handle tiles-or-false)"
@@ -1869,6 +1869,8 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 
 (categories "Directories" "Compiled code" "Images" "XML" "Raster drawing" "SVG graphics" "Tiled maps")
 
+(bitmap-limit "The system" procedure "(bitmap-limit)"
+  "Return the current image count limit, not free slots. The symbol bitmap-limit in *env* requests an exact integer from 1 to 256 (missing or invalid means 64), capped by the Host. Changes affect new allocations, never evict existing images, and do not raise the separate 32 MiB budget.")
 (prng-seed "Numbers" procedure "(prng-seed seed)"
   "After (require 'random), map an exact integer from 0 through 2147483646 to a reproducible Park-Miller state. The endpoints give the same state. Not for cryptographic use.")
 (prng-next "Numbers" procedure "(prng-next state)"

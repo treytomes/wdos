@@ -115,7 +115,9 @@ test('external compiled worker uses core Host through owned buffers, pauses and 
   });
   const files = createRoot({ seed: [
     ['/etc/preview-entry.lisp', '(run-file "/home/main.lisp")'],
-    ['/home/main.lisp', '(define answer 42) (error "preview break")'],
+    ['/home/main.lisp', `(hash-table-set! *env* 'bitmap-limit 96)
+      (unless (= (bitmap-limit) 96) (error "bitmap-limit mismatch"))
+      (define answer 42) (error "preview break")`],
   ] });
   const machine = new Machine({ terminal: text, kernel, vfs: files, page });
   machine.boot();

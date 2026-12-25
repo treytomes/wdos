@@ -60,6 +60,7 @@ audio-voice-state
 audio-voice?
 begin
 binary-port?
+bitmap-limit
 boolean=?
 boolean?
 bytevector

@@ -53,6 +53,13 @@ function unreadPipes(args, { stdout = false, stderr = false, signal } = {}) {
 }
 group('compiled CLI');
 try {
+  await check('bitmap-limit: fresh CLI script receives 64 and applies a session request', async () => {
+    const result = await child([await source(`(write (list (hash-table-ref *env* 'bitmap-limit) (bitmap-limit)))
+      (hash-table-set! *env* 'bitmap-limit 256)
+      (write (bitmap-limit))`)]);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(result.stdout.toString(), '(64 64)256');
+  });
   await check('package executable and checkout invocation emit only exact UTF-8 program bytes', async () => {
     const text = '> error: "/home/main.lisp"\t\r\nλ😀é\0\fno newline';
     const file = await source('(display "> error: \\"/home/main.lisp\\"\\t\\r\\nλ😀é\\0\\xC;no newline") 42');

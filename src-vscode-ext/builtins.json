@@ -2553,7 +2553,13 @@
     "category": "The system",
     "kind": "value",
     "call": "*env*",
-    "description": "The VM environment hash table, keyed by symbols. tab-width controls console tab stops; defaults and user settings are loaded at reboot. Interactive changes last for the session."
+    "description": "The VM environment hash table, keyed by symbols. tab-width controls console tab stops; bitmap-limit requests a session image count (default 64); defaults and user settings are loaded at reboot. Interactive changes last for the session."
+  },
+  "bitmap-limit": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(bitmap-limit)",
+    "description": "Return the current image count limit, not free slots. The symbol bitmap-limit in *env* requests an exact integer from 1 to 256 (missing or invalid means 64), capped by the Host. Changes affect new allocations, never evict existing images, and do not raise the separate 32 MiB budget."
   },
   "cell-size": {
     "category": "The system",
@@ -3321,7 +3327,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(make-image width height [color])",
-    "description": "Create an immutable owned bitmap image, transparent RGBA zero by default, or filled with a standard color including hidden RGB. Exact positive dimensions, at most 4096/axis and 4194304 pixels. Per Host: 64 images and 32 MiB backing. Available without a drawing surface. Explicitly release with release-image!; live and stale wrappers refuse session images. This is not save/restore and does not read a PNG."
+    "description": "Create an immutable owned bitmap image, transparent RGBA zero by default, or filled with a standard color including hidden RGB. Exact positive dimensions, at most 4096/axis and 4194304 pixels. Default 64 images; bitmap-limit reports the effective count. The Host also enforces 32 MiB of backing. Available without a drawing surface. Explicitly release with release-image!; live and stale wrappers refuse session images. This is not save/restore and does not read a PNG."
   },
   "make-sprite": {
     "category": "The system",
@@ -3333,7 +3339,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(make-tile-set image width height)",
-    "description": "Create an owned tile set retaining a shared live bitmap or immutable portable snapshot of an owned display. Exact positive source tile dimensions, at most4096/axis and4194304 pixels. Later source display edits/release do not change the set; implicit snapshot aliases are stale after temporary release.64 sets include released attachments and share64-image/32MiB retained backing quota. Explicit release-tile-set!; bitmap-only CPU geometry needs no renderer. All live/stale wrappers refuse session images."
+    "description": "Create an owned tile set retaining a shared live bitmap or immutable portable snapshot of an owned display. Exact positive source tile dimensions, at most4096/axis and4194304 pixels. Later source display edits/release do not change the set; implicit snapshot aliases are stale after temporary release.64 sets include released attachments and share the session count and 32 MiB retained backing quota. Explicit release-tile-set!; bitmap-only CPU geometry needs no renderer. All live/stale wrappers refuse session images."
   },
   "more": {
     "category": "The system",
@@ -3411,7 +3417,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(release-image! image)",
-    "description": "Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Sprites retain shared backing until their last dependency is removed, counted against the same64-image/32MiB quotas. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images."
+    "description": "Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Sprites retain shared backing until their last dependency is removed, counted against the same session count and 32 MiB quotas. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images."
   },
   "release-sprite!": {
     "category": "The system",
@@ -3423,7 +3429,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(release-tile-set! tiles)",
-    "description": "Drain earlier mutations/errors, invalidate all aliases once, return no value. Attached display reserves retain the set and shared image until replacement/removal/reset; detached released sets collect immediately. Same64-image/32MiB backing quota counts retained released planes. Second release refuses. No GC finalizers."
+    "description": "Drain earlier mutations/errors, invalidate all aliases once, return no value. Attached display reserves retain the set and shared image until replacement/removal/reset; detached released sets collect immediately. The same session count and 32 MiB backing quota counts retained released planes. Second release refuses. No GC finalizers."
   },
   "reset-console-presentation!": {
     "category": "The system",
@@ -3447,7 +3453,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(rgba->image width height bytes)",
-    "description": "Owned immutable bitmap made from a bytevector of exactly width*height*4 straight-alpha RGBA bytes, row by row from the top left; the bytes are copied. Same limits and 64-image/32 MiB quota as make-image; release with release-image!. Sent as a staged upload that publishes only when complete, so an error or unwind leaves no image. In the reference evaluator one datum uploads at most about 240 KB (240x240). Session images refuse reachable bitmaps."
+    "description": "Owned immutable bitmap made from a bytevector of exactly width*height*4 straight-alpha RGBA bytes, row by row from the top left; the bytes are copied. Same limits and session image-count and 32 MiB limits as make-image; release with release-image!. Sent as a staged upload that publishes only when complete, so an error or unwind leaves no image. In the reference evaluator one datum uploads at most about 240 KB (240x240). Session images refuse reachable bitmaps."
   },
   "run-file": {
     "category": "The system",

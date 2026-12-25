@@ -337,7 +337,7 @@ left/top edges; the former file header's negative-retention claim was incorrect.
 Out-of-source indices are stored but do not draw. Manual12 freezes the API.
 
 64 set entries include released attachments. Sets retain shared immutable bitmap
-planes; tile reserves retain sets. F4/F5's64-image/32MiB quota counts retained
+planes; tile reserves retain sets. F4/F5's session count and 32 MiB quota counts retained
 released planes once. Replacement validates/retains the new set before dropping
 the old. Clear empties cells, not attachment; mode swaps preserve reserves.
 Reset drops tile dependencies before bitmap reset; refused restore preserves
@@ -433,7 +433,26 @@ no point prefix or leaked ports. Application host security/stdio code is unchang
 
 ## Additive bitmap transport (F4, ABI26 unchanged)
 
-Bitmap operations use graphics12 with the usual u32 target/u32 operation prefix:
+The own JS option `maxBitmapEntries` on createConsole, createMachine, Machine
+and Host selects an immutable per-store maximum, integer 1–256; omission or
+undefined selects 256. Inherited values are ignored. Invalid own values raise
+RangeError before startup. A graphics reset preserves the maximum. A replacement
+Host selects its own. The symbol `bitmap-limit` in `*env*` is a session request,
+not authority; absent/invalid selects 64. See Chapter 2. Lowering never evicts.
+
+Graphics syscall 31 adds two synchronous requests. Request 15 prepends a
+little-endian u32 request (1–256) to a request-12 inner packet only for
+200, 203, 204, 207, 209 and 429. The reply preserves that prefix and returns
+the entire length, including the four new bytes. PNG load paths start at 16,
+with the returned ID at 12; save is unchanged. Request 16 exchanges a four-byte
+u32 request for its capped value. Neither operation is batchable. Legacy 12
+allocates at min(64, Host maximum). Count and bytes include reservations;
+completion uses the existing reservation, not a new session preference. Reference
+replay journals the request and reply and refuses divergence before delivery.
+Neither the 3000-byte transport ceiling nor the 64-part composition bound changes.
+Older hosts do not support these new requests; deploy matching seeds and host.
+
+Inner bitmap operations use the usual u32 target/u32 operation prefix:
 
 | Operation | Payload |
 | --- | --- |
@@ -450,7 +469,7 @@ Source references captured for a batch remain internal and synchronous; release
 first drains that batch. Regions copy, not retain, their source. Future sprite
 dependencies must separately implement F1 retained-reference rules.
 
-`Bitmaps` owns private CPU planes,64 entries/32MiB total,4096/axis and4194304
+`Bitmaps` owns private CPU planes, default 64 entries/32 MiB total,4096/axis and4194304
 pixels per image. IDs start at0x80000000 and monotonically increase across Host
 instances; released entries are removed, no tombstone table or ID reuse.
 Snapshot allocation/quota failures preserve existing images. Halt/reboot and
@@ -458,7 +477,7 @@ accepted restore reset bitmap backing; refused restore does not. Canonical
 bitmap record identity is private boot state, with no new WasmGC type.
 All reachable wrappers live/stale refuse session writer and reader.
 
-Creation/crop/query/release replies are bounded to28 command bytes. The existing
+Creation/crop/query/release replies are bounded to 28 inner bytes (32 with allocation prefix). The existing
 reference journal records those accepted IDs/colors, so a later pending frame
 does not reallocate, resnapshot, redraw or release twice. No larger reply budget
 or per-pixel worker call is introduced. Explicit60 full-rectangle draw calls
@@ -467,7 +486,7 @@ occupy one2880-byte post; F3's100-point2800-byte post remains unchanged.
 ## Computed pixels: `rgba->image` (Track I, I5)
 
 `rgba->image` uploads a program's own RGBA bytes as a staged transaction on
-graphics 12, target exactly 1, like the tile map's 420–423:
+graphics 15 for begin and 12 for append/commit/cancel, target exactly 1, like the tile map's 420–423:
 
 | Operation | Payload |
 | --- | --- |
@@ -482,7 +501,7 @@ packet. One upload is open per Host: another begin refuses until it ends, and
 a chunk, commit or cancel naming another ID is stale. The library runs begin
 to commit inside `dynamic-wind`, so an error or unwind cancels. Halt, reboot
 and accepted restore reset the open upload with the bitmaps. The F4 limits
-apply unchanged: 4096 per axis, 4194304 pixels, 64 images and 32 MiB per Host,
+apply unchanged: 4096 per axis, 4194304 pixels, session count (default 64) and 32 MiB per Host,
 counting the reservation.
 
 The reference evaluator journals each call for datum replay. Before begin it
@@ -492,7 +511,8 @@ before anything is staged: about 240 KB of pixels (a 240×240 image) in one
 typed datum, at three journaled calls a chunk, less what the datum already
 journaled. The compiled worker has no such limit.
 
-Operations207/208 use graphics12 with target/op/zero-u32 result plus <=1000 UTF-8
+Load 207 uses the graphics 15 envelope; save 208 uses graphics 12. Both inner
+packets use target/op/zero-u32 result plus <=1000 UTF-8
 bytes of absolute VM path. Load uses target1; save uses an exact validated bitmap
 ID. The runtime resolves active-file-relative/cwd/leading~ paths before staging.
 Host validates owned packets and uses its restricted VFS, never fetch/native
@@ -570,7 +590,7 @@ collision rule. Stable ascending y sorting leaves insertion order intact.
 See manual12 for all signatures, numeric/visibility/clipping and lifetime rules.
 
 Sprites retain shared immutable CPU planes without copies. `Bitmaps` separates
-owned IDs from retained released planes; both count in its64-entry/32MiB quotas.
+owned IDs from retained released planes; both count in its session count and 32 MiB quotas.
 Replacement retains the validated new plane first, then drops the old dependency.
 Detached release collects immediately; attached release invalidates authority
 but leaves native attachment usable until display clear/reset. Duplicate add

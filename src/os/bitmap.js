@@ -15,8 +15,25 @@ export function bitmapSize(width, height) {
     throw new Error('bitmap dimensions exceed limits');
 }
 
+/** @param {{maxBitmapEntries?:unknown}} options */
+export function bitmapMaximum(options) {
+  const value = Object.hasOwn(options, 'maxBitmapEntries') ? options.maxBitmapEntries : undefined;
+  if (value === undefined) return 256;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 256)
+    throw new RangeError('maxBitmapEntries must be an integer from 1 to 256');
+  return value;
+}
+
 export class Bitmaps {
-  constructor() {
+  #maximum;
+  get maximum() { return this.#maximum; }
+  /** @param {number} [requested] session request, not host authority */
+  effective(requested = 64) {
+    if (!Number.isInteger(requested) || requested < 1 || requested > 256) throw new RangeError('invalid bitmap-limit');
+    return Math.min(this.#maximum, requested);
+  }
+  constructor(maxBitmapEntries = 256) {
+    this.#maximum = bitmapMaximum({maxBitmapEntries});
     /** @type {Map<number, {width: number, height: number, data: Uint8ClampedArray}>} */
     this.entries = new Map();
     /** Retained planes remain quota-counted after ownership release.
@@ -36,16 +53,16 @@ export class Bitmaps {
     return image;
   }
   /** Reserve/validate before allocation. @param {number} width width @param {number} height height */
-  room(width, height) {
+  room(width, height, limit = 64) {
     bitmapSize(width, height);
-    if (this.entries.size + this.retained.size + this.reservedEntries >= BITMAP_LIMITS.entries || this.bytes + this.reservedBytes + width * height * 4 > BITMAP_LIMITS.bytes ||
+    if (this.entries.size + this.retained.size + this.reservedEntries >= this.effective(limit) || this.bytes + this.reservedBytes + width * height * 4 > BITMAP_LIMITS.bytes ||
         nextBitmapId > 0xffffffff) throw new Error('bitmap quota exhausted');
   }
   /** Takes sole ownership of a fresh internal buffer.
    * @param {{width:number,height:number,data:Uint8ClampedArray}} image fresh snapshot */
-  add(image) {
-    this.room(image.width, image.height);
-    return this.commit(image, this.reserveID());
+  add(image, limit = 64) {
+    this.room(image.width, image.height, limit);
+    return this.commit(image, this.reserveID(), limit);
   }
   reserveID() {
     if (nextBitmapId > 0xffffffff) throw new Error('bitmap IDs exhausted');
@@ -53,9 +70,9 @@ export class Bitmaps {
   }
   /** Commit a previously reserved, unpublished ID.
    * @param {{width:number,height:number,data:Uint8ClampedArray}} image fresh snapshot @param {number} id reserved ID */
-  commit(image, id) {
+  commit(image, id, limit = 64) {
     bitmapSize(image.width,image.height);
-    if (this.entries.size + this.retained.size + this.reservedEntries >= BITMAP_LIMITS.entries ||
+    if (this.entries.size + this.retained.size + this.reservedEntries >= this.effective(limit) ||
         this.bytes + this.reservedBytes + image.data.length > BITMAP_LIMITS.bytes ||
         image.data.length !== image.width * image.height * 4 || this.entries.has(id)) throw new Error('invalid bitmap commit');
     this.entries.set(id, image);
@@ -93,9 +110,9 @@ export class Bitmaps {
   /** Begin rgba->image's upload: quota reserved now, the ID published only by commit.
    * At most one upload is open; another begin is refused until it commits or cancels.
    * @param {number} width width @param {number} height height @returns {number} the reserved ID */
-  begin(width, height) {
+  begin(width, height, limit = 64) {
     if (this.upload) throw new Error('an image upload is already open');
-    this.room(width, height);
+    this.room(width, height, limit);
     const id = this.reserveID();
     this.upload = { id, width, height, data: new Uint8ClampedArray(width * height * 4), filled: 0 };
     this.reservedEntries += 1; this.reservedBytes += width * height * 4;
@@ -110,13 +127,13 @@ export class Bitmaps {
   finish(id, commit) {
     const upload = this.open(id);
     this.upload = null; this.reservedEntries -= 1; this.reservedBytes -= upload.data.length;
-    if (commit) this.commit({ width: upload.width, height: upload.height, data: upload.data }, id);
+    if (commit) this.commit({ width: upload.width, height: upload.height, data: upload.data }, id, this.maximum);
   }
   /** Transparent padding outside source, no aliasing.
    * @param {{width:number,height:number,data:Uint8ClampedArray}} source source
    * @param {number} x origin @param {number} y origin @param {number} width width @param {number} height height */
-  region(source, x, y, width, height) {
-    this.room(width, height);
+  region(source, x, y, width, height, limit = 64) {
+    this.room(width, height, limit);
     const data = new Uint8ClampedArray(width * height * 4);
     const left = Math.max(0, x), right = Math.min(source.width, x + width);
     if (right > left) {
@@ -125,6 +142,6 @@ export class Bitmaps {
         data.set(source.data.subarray(at, at + (right - left) * 4), ((sy - y) * width + left - x) * 4);
       }
     }
-    return this.add({ width, height, data });
+    return this.add({ width, height, data }, limit);
   }
 }

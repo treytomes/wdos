@@ -1,3 +1,4 @@
+import { bitmapLimitChecks } from './bitmap-limits-checks.mjs';
 /** F2: borrowed layers, program text, protected console and evaluator parity. */
 import assert from 'node:assert/strict';
 import { waitForGraphics } from './graphics-wait.mjs';
@@ -81,6 +82,7 @@ function request(host, op, target, value = 0) {
   return { status, packet, view };
 }
 group('graphics layers');
+await bitmapLimitChecks();
 
 await check('graphics deadline: cold entry may become ready after 15 seconds', async () => {
   let ms = 0;
@@ -241,6 +243,32 @@ await check('F4 PNG codec: real Node PNG fixtures, deterministic writer, support
   await assert.rejects(decodePng(fixturePng(6,1,1,new Array(100000).fill(0)),nodePngInflate), 'inflation bomb');
   await assert.rejects(decodePng(fixturePng(3,1,1,[0,2],[1,2,3]),nodePngInflate), 'bad palette index');
   await assert.rejects(decodePng(fixturePng(6,1,1,[5,1,2,3,4]),nodePngInflate), 'bad filter');
+});
+await check('bitmap-limit: pending PNG and RGBA share the 256th slot and release it once',async()=>{
+  const vfs=createRoot(); await putPng(vfs,'/home/Ship.png',CHECKER_PNG);
+  const host = new Host({memory:new Memory(),terminal:{print(){},clear(){}},vfs});
+  const b=host._graphics.bitmaps;
+  host.bitmapFiles.codec=createPngCodec({bitmap:null,inflate:nodePngInflate});
+  const path=new TextEncoder().encode('/home/Ship.png');
+  const packet=new Uint8Array(16+path.length), view=new DataView(packet.buffer);
+  view.setUint32(0,256,true);view.setUint32(4,1,true);view.setUint32(8,207,true);packet.set(path,16);
+  const load=()=>{host.memory.writeBytes(256,packet);return host.syscall(31,15,256,packet.length);};
+  try {
+    for(let i=0;i<255;i++)b.add({width:1,height:1,data:new Uint8ClampedArray(4)},256);
+    assert.equal(load(),STATUS.pending);assert.equal(b.reservedEntries,1);
+    assert.throws(()=>b.begin(1,1,256),/quota/u);
+    assert.throws(()=>b.room(1,1,1),/quota/u);
+    let status=load();
+    for(let i=0;i<1000&&status===STATUS.pending;i++){await new Promise(r=>setTimeout(r,1));status=load();}
+    assert.equal(status,packet.length);assert.equal(b.entries.size,256);assert.equal(b.reservedEntries,0);
+    const reply=host.memory.readBytes(256,packet.length).slice(), result=new DataView(reply.buffer);
+    assert.equal(result.getUint32(0,true),256);b.release(result.getUint32(12,true));
+    const id=b.begin(1,1,256);b.open(id).filled=4;
+    assert.throws(()=>b.room(1,1,1),/quota/u);b.finish(id,true);assert.equal(b.entries.size,256);
+    b.release(id);assert.equal(load(),STATUS.pending);assert.ok(host.cancelBitmapFiles());
+    assert.equal(b.reservedEntries,0);assert.equal(b.reservedBytes,0);
+  } finally {host.closeFiles();}
+  assert.equal(b.bytes,0);assert.equal(b.references.size,0);
 });
 await check('F4 PNG raw Host: refused private close quarantines one FD and recovery retries without publishing images',async()=>{
   const vfs=createRoot(),provider=new MemoryProvider();vfs.remount('/home',provider);
@@ -1053,6 +1081,35 @@ function output(text) {
   return Array.from({ length: text.rows }, (_, row) => Array.from({ length: text.cols }, (_, col) => text.cell(col, row)).join('').trimEnd()).join('\n');
 }
 const VIEW_RED='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#ff0000"/></svg>';
+for (const compiled of [false,true]) await check(`bitmap-limit: ${compiled?'compiled':'reference'} retention, implicit capture, composition and SVG`,async()=>{
+  const p=await prompt(compiled), store=p.machine.host._graphics.bitmaps;
+  try {
+    await p.type("(hash-table-set! *env* 'bitmap-limit 1)");
+    await p.type('(define plane (make-image 1 1))');
+    await p.type('(define actor (make-sprite plane))');
+    await p.type('(define tiles (make-tile-set plane 1 1))');
+    await p.type('(release-image! plane)');
+    assert.equal(store.retained.size,1);assert.equal(store.bytes,4);
+    await p.type("(define canvas (make-display 'pixel))");await p.type('(resize-display! canvas 2 2)');
+    await p.type("(guard (e (else 'implicit-refused)) (make-sprite canvas))");
+    assert.match(output(p.text),/implicit-refused\n/u);assert.equal(store.entries.size,0);
+    await p.type('(release-sprite! actor)');assert.equal(store.retained.size,1);
+    await p.type('(release-tile-set! tiles)');assert.equal(store.bytes,0);
+    await p.type('(define snap (image-region canvas 0 0 1 1))');assert.equal(store.bytes,4);
+    await p.type("(guard (e (else 'crop-refused)) (image-region snap 0 0 1 1))");
+    assert.match(output(p.text),/crop-refused\n/u);assert.equal(store.entries.size,1);
+    await p.type("(guard (e (else 'compose-refused)) (compose-image 1 1 '()))");
+    assert.match(output(p.text),/compose-refused\n/u);assert.equal(store.entries.size,1);
+    await p.type("(hash-table-set! *env* 'bitmap-limit 2)");
+    await p.type("(define combined (compose-image 1 1 '()))");assert.equal(store.entries.size,2);
+    await p.type('(release-image! combined)');await p.type('(release-image! snap)');
+    await p.type('(release-display! canvas)');assert.equal(store.bytes,0);
+    await p.type("(require 'svg)",true,'cold-start');
+    await p.type(`(define art (svg->image (string->svg ${JSON.stringify(VIEW_RED)}) 2 2))`);
+    assert.equal(store.bytes,16,output(p.text));await p.type('(release-image! art)');
+    assert.equal(store.bytes,0);assert.equal(store.references.size,0);
+  } finally {p.stop();}
+});
 /** @param {Awaited<ReturnType<typeof prompt>>} p */
 function seedView(p){
   seedRoot(p.vfs,[
@@ -1313,10 +1370,12 @@ for (const compiled of [false, true]) {
       assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
       assert.deepEqual(await pngBytes(p.vfs,'/tmp/large.png'),bytes);
       if(compiled) {
-        const calls=p.posts.slice(before).filter(m=>m.type==='call'&&m.number===31&&m.args[0]===12&&
-          m.payload instanceof Uint8Array&&m.payload.length>=12&&[207,208].includes(new DataView(m.payload.buffer,m.payload.byteOffset).getUint32(4,true)));
-        assert.equal(calls.length,2,'one load and one save public file call, no repeated effect');
-        assert.ok(calls.every(m=>m.payload.length<=1012),'no encoded PNG payload crosses VM boundary');
+        const calls=p.posts.slice(before).filter(m=>m.type==='call'&&m.number===31&&[12,15].includes(m.args[0])&&
+          m.payload instanceof Uint8Array&&m.payload.length>=(m.args[0]===15?16:12)&&
+          [207,208].includes(new DataView(m.payload.buffer,m.payload.byteOffset).getUint32(m.args[0]===15?8:4,true)));
+        assert.deepEqual(calls.map(m=>m.args[0]),[15,12],'one quota-aware load and one legacy save, no repeated effect');
+        assert.equal(new DataView(calls[0].payload.buffer,calls[0].payload.byteOffset).getUint32(0,true),64);
+        assert.ok(calls.every(m=>m.payload.length-(m.args[0]===15?4:0)<=1012),'no encoded PNG payload crosses VM boundary');
       }
     } finally {p.stop();}
   });

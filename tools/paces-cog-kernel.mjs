@@ -209,6 +209,32 @@ await check('home metadata: reference delivers before boot/init, preserves UTF-8
   assert.ok(p.rows().includes('"memory"'), p.rows().join('\n'));
 });
 
+await check('bitmap-limit: worker rejects malformed envelopes and enforces the receiving Host maximum', () => {
+  /** @type {any} */ let start;
+  /** @type {(message: any) => void} */ let receive = () => {};
+  const kernel = createReplWorkerKernel({config:APP_CONFIG,runtime:new Uint8Array(),compiler:new Uint8Array(),
+    spawn:()=>({listen:handler=>{receive=handler;},post:message=>{start=message;},terminate:()=>{}})});
+  const text = new TextDisplay({atlas:ATLAS});text.layout(pageOf(640,240));
+  const machine = new Machine({terminal:text,kernel,maxBitmapEntries:1});machine.boot();
+  /** @param {number} request @param {number[]} words */
+  function call(request,words) {
+    const payload = new Uint8Array(words.length*4), v=new DataView(payload.buffer);
+    words.forEach((n,i)=>v.setUint32(i*4,n,true));
+    receive({type:'call',number:SYSCALL.graphics,args:[request,payload.length],payload});
+    return Number(Atomics.load(start.control,1));
+  }
+  try {
+    assert.equal(call(16,[256]),4);assert.equal(new DataView(start.data.buffer).getUint32(0,true),1);
+    const make=[1,200,1,1,0,0];
+    for(const bad of [[],[256,1,200],[0,...make],[257,...make],[256,1,205,0],[256,3,200,1,1,0,0],new Array(751).fill(1)])
+      assert.ok(call(15,bad)<0);
+    assert.equal(machine.host._graphics.bitmaps.entries.size,0);
+    assert.equal(call(15,[256,...make]),28);
+    assert.ok(call(15,[256,...make])<0);assert.ok(call(12,make)<0);
+    assert.equal(machine.host._graphics.bitmaps.entries.size,1);
+  } finally {machine.host.closeFiles();}
+});
+
 await check('home metadata: worker bridge snapshots UTF-8 generations and privately delivers oversized source pieces', () => {
   /** @type {any} */ let start;
   /** @type {(message: any) => void} */ let receive = () => {};
@@ -996,6 +1022,7 @@ group('cog kernel / compiled, in a worker');
  * the prompt is back and nothing changes.
  *
  * @param {object} [options] how to build it
+ * @param {number} [options.maxBitmapEntries] receiving Host cap
  * @param {import('../src/fs/vfs.js').Provider | null} [options.home] what answers under `/home`
  * @param {string | null} [options.init] a file to load at boot; none when not said
  * @param {string} [options.environment] the generated VM environment file
@@ -1008,7 +1035,7 @@ group('cog kernel / compiled, in a worker');
  * @param {string} [options.homeSource] actual mounted source
  * @returns {{ vfs: import('../src/fs/vfs.js').Vfs, machine: Machine, text: TextDisplay, type: (line: string, wait?: boolean | 'tty-line' | 'tty-raw') => Promise<void>, press: (key: string, options?: Partial<KeyboardEvent>) => void, release: (key: string, options?: Partial<KeyboardEvent>) => void, blur: () => void, settle: () => Promise<void>, rows: () => string[], promptRows: () => string[], close: () => void }} the prompt
  */
-function workerPrompt({ home = null, init = null, environment, lib = false, observe, now, page, backdrop, homeSource, stageConsoleScratch = false } = {}) {
+function workerPrompt({ maxBitmapEntries, home = null, init = null, environment, lib = false, observe, now, page, backdrop, homeSource, stageConsoleScratch = false } = {}) {
   const keyboard = makeKeyboard();
   /** @type {Machine | null} */
   let held = null;
@@ -1061,7 +1088,7 @@ function workerPrompt({ home = null, init = null, environment, lib = false, obse
       return wrapped;
     },
   });
-  const machine = new Machine({ terminal: text, kernel, vfs, now, page });
+  const machine = new Machine({ terminal: text, kernel, vfs, now, page, maxBitmapEntries });
   held = machine;
   machine.boot();
   const promptRows = () => {
@@ -3779,6 +3806,36 @@ await check('compiled: the full regex suite returns to the REPL with run-tests/r
     compiled: true, lib: true, files,
   });
   assert.match(output, /== RESULT: 884\/884 checks passed ==\n"\/home\/regex-test\.lisp"\n> 3\n> $/u);
+});
+
+await check('bitmap-limit: image restores preference but not the originating Host ceiling', async () => {
+  const home = new MemoryProvider();
+  const first = workerPrompt({home});
+  try {
+    await first.settle();
+    await first.type("(hash-table-set! *env* 'bitmap-limit 256)");
+    await first.type('(save "/home/quota.wdimg")');
+    assert.ok(!first.rows().join('\n').includes('error:'));
+  } finally { first.close(); }
+  const next = workerPrompt({home, maxBitmapEntries:96});
+  try {
+    await next.settle();
+    await next.type('(restore "/home/quota.wdimg")');
+    await next.type("(list (hash-table-ref *env* 'bitmap-limit) (bitmap-limit))");
+    assert.ok(next.rows().includes('(256 96)'),next.rows().join('\n'));
+  } finally { next.close(); }
+});
+
+await check('bitmap-limit: reference refuses rebound table replay drift without another allocation', async () => {
+  const p = prompt({init:null});
+  await p.type("(define alias (make-hash-table eq?))");
+  await p.type("(hash-table-set! alias 'bitmap-limit 2)");
+  await p.type("(begin (set! *env* alias) (make-image 1 1) (hash-table-set! alias 'bitmap-limit 3) (wait-frame))");
+  for (let i=0;i<12;i++) { await quiet(); p.machine.tick(); }
+  assert.match(p.rows().join('\n'), /bitmap: reference replay diverged/u);
+  assert.equal(p.machine.host._graphics.bitmaps.entries.size,1);
+  assert.equal(p.machine.host._graphics.bitmaps.reservedEntries,0);
+  p.machine.host.closeFiles();
 });
 
 await check('compiled: color records survive images with their canonical standard-library type', async () => {

@@ -62,7 +62,7 @@ export class BitmapFiles {
     if (t.cancelled || this.active !== t) throw new Error('cancelled PNG reply');
     if (t.plane) {
       this.unreserve(t);
-      t.result = this.store.commit(t.plane, t.id);
+      t.result = this.store.commit(t.plane, t.id, this.store.maximum);
       t.plane = null;
     }
     t.accepted = true; this.active = null;
@@ -71,7 +71,7 @@ export class BitmapFiles {
   /** @param {Transaction} t transaction */
   live(t) { if (t.cancelled || this.active !== t) throw new Error('cancelled PNG transaction'); }
   /** @param {number} op 207 load/208 save @param {number} target ID @param {string} path absolute VM path */
-  begin(op, target, path) {
+  begin(op, target, path, limit = 64) {
     if (!this.vfs || this.active || this.blockedClose || pendingFileTransactions >= MAX_PENDING_FILE_TRANSACTIONS ||
         ![207, 208].includes(op) || !path.startsWith('/') || path.startsWith('/dev/') || path === '/dev')
       throw new Error('PNG file operation unavailable/busy');
@@ -83,7 +83,7 @@ export class BitmapFiles {
     /** @type {import('./png.js').BitmapPlane|null} */ let source = null;
     if (op === 207) {
       if (target !== 1) throw new Error('invalid PNG load target');
-      this.store.room(1, 1); t.id=this.store.reserveID(); this.store.reservedEntries++; t.reserved = true;
+      this.store.room(1, 1, limit); t.id=this.store.reserveID(); this.store.reservedEntries++; t.reserved = true;
     } else {
       const image = this.store.get(target); pngSize(image.width, image.height);
       if (this.vfs.mutationStatus(path, 'write', false) !== STATUS.ok) throw new Error('PNG save path is read-only');

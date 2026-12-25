@@ -252,7 +252,9 @@ export function renderGlossary(sections) {
     for (const entry of section.entries) {
       const heading = `**${code(entry.name)}** · *${KINDS[entry.kind] ?? entry.kind}*`;
       const prerequisite = /^After (\(require '[^()]+\)),/u.exec(entry.description);
-      if (prerequisite?.[1]) {
+      if (entry.name === 'bitmap-limit') {
+        out.push(heading, '', code(entry.call), '');
+      } else if (prerequisite?.[1]) {
         out.push(`${heading} · requires ${code(prerequisite[1])}`, '', code(entry.call), '');
       } else {
         out.push(`${heading}  `, `${code(entry.call)}  `);
