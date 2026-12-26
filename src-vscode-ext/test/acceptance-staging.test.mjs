@@ -21,12 +21,12 @@ test('acceptance staging freezes selected files and excludes personal/private in
       'tools/cog-transcripts.mjs', 'tools/repl-worker-node.mjs', 'tools/app-config.mjs',
       'tools/paces-fixtures.mjs', 'tools/paces-control.mjs', 'tools/paces-options.mjs'])
       await fs.writeFile(resolve(runtime, name), 'synthetic staging fixture only');
-    for (const name of ['dev/nlp/eliza', 'nlp/eliza/.private', 'nlp/vader'])
+    for (const name of ['tests/eliza', 'docs/eliza', 'nlp/eliza/.private', 'nlp/vader'])
       await fs.mkdir(resolve(source, name), { recursive: true });
     for (const name of ['init.lisp', '.wdos.json', 'session.wdimg', 'nlp/eliza/history.pdf', 'nlp/eliza/.private/secret.txt'])
       await fs.writeFile(resolve(source, name), 'private sentinel');
     await fs.writeFile(resolve(source, 'nlp/eliza/init.lisp'), '; selected app initializer, not personal init');
-    await fs.writeFile(resolve(source, 'dev/nlp/run-eliza-tests.mjs'), `import fs from 'node:fs';
+    await fs.writeFile(resolve(source, 'tests/eliza/run-eliza-tests.mjs'), `import fs from 'node:fs';
       for(const file of ['init.lisp','.wdos.json','session.wdimg','nlp/eliza/history.pdf','nlp/eliza/.private/secret.txt'])
         if(fs.existsSync(file))throw Error('private file copied');
       if(!fs.existsSync('nlp/eliza/init.lisp'))throw Error('selected source missing');

@@ -6,6 +6,12 @@ not built-in feature contracts or required project dependencies.
 wdos remains the single runtime authority: no parallel interpreter, renderer,
 NLP engine or domain-validation implementation.
 
+Remaining work is tracked in GitHub:
+[#27 — VS Code extension roadmap index](https://github.com/treytomes/wdos/issues/27),
+with the `vscode-ext` label. The issue links below replace the remaining local
+checklists; GitHub owns their work status. This migration is not implementation
+approval or completion. Completed checklists and historical evidence are retained.
+
 Core features are Lisp editing/compiler tools, runtime/debugger/value inspection,
 console/graphics preview and configurable test/build/publish workflows. Application
 names, file types, validators, reports, datasets and domain policies belong to
@@ -64,6 +70,8 @@ The independent `test:preview` covers actual pixels/keys, debugger actions,
 exact bundles, genuine no-tone audio activation and hide cleanup, modal ownership
 and optional staged ELIZA chat/authoring. The older combined DAP/project-run
 integration has intermittent stalls, recorded separately rather than skipped.
+The existing debugger integration blocker is tracked in
+[#5](https://github.com/treytomes/wdos/issues/5), also tagged `vscode-ext`.
 Cold ELIZA/VADER starts have taken40–54 seconds through the external relay;
 full application/console-UI test startup is bounded at60 seconds. Small fixtures
 and interactive debugger actions retain20-second deadlines.
@@ -165,12 +173,8 @@ Phase4 implementation is complete with these limits.
   rendering/capture and standard VS Code PNG outputs—not a second renderer/VM.
   Keep source ownership, bounds, generation/stale status and specialized notebooks
   project-owned; no capture merely to paint/refresh a view.
-- [ ] Separately define optional saved data-only PNG/text outputs with bounded
-  captured-source/runtime receipts and historical/stale labels. Settle format
-  evolution explicitly; never save/restore VM handles or execute saved output.
-- [ ] Later embed interactive graphics by reusing the existing preview
-  host/transport/input/visibility lifecycle. First settle one-notebook-VM
-  ownership; no hidden second graphics VM, replay or parallel renderer.
+- [#28: Define optional saved PNG and text outputs for Lisp notebooks](https://github.com/treytomes/wdos/issues/28)
+- [#30: Define single-VM interactive graphics for Lisp notebooks](https://github.com/treytomes/wdos/issues/30)
 
 Format1 fixes stable IDs,512 cells/4MiB files/256KiB source and transient outputs.
 Lazy compiled sessions have read-only source/no personal init, four live VMs,
@@ -206,35 +210,16 @@ that work and the compiler-fixpoint guard; rebuild/revalidate once the seed is
 current. No installation, publication or push is performed.
 
 ### 5b. Follow-up generic authoring and inspection
-- [ ] Improve compiler-owned authoring tools for ordinary Lisp projects:
-  source spans, lexical bindings, macro provenance and dependency diagnostics,
-  retaining conservative rename and unsaved-source overlay guarantees.
-- [ ] Add read-only bounded inspection of standard Lisp values: scalars, lists,
-  vectors, records and hash tables, with cycle/truncation/opaque-value markers.
-  Use protected copied snapshots; never invoke user printers/getters to paint.
-- [ ] Keep explicit evaluation separate from inspection. Fresh isolated runs or
-  semantic idle REPL/debugger boundaries must not steal application/partial input.
-  No invented source stepping, breakpoints or lexical-local inspection.
-- [ ] Deferred: define a generic, versioned project action/result protocol for explicitly
-  configured validators and inspectors. Results carry bounded diagnostics with
-  source locations and optional structured report sections, not executable UI.
-- [ ] Reuse existing bounded execution/lifecycle policies for selected actions:
-  trust checks, cancellation, serialization, source/runtime hashes and retained
-  failures. Discovery/open/refresh never executes project validators or programs.
-- [ ] Present structured diagnostics, tables, trees and trace data without
-  rescoring, inference, installation or model changes merely to refresh a view.
-  Domain meaning and computation remain the configured project's responsibility.
-- [ ] Leave non-Lisp syntax support to optional project/companion integrations;
-  do not automatically claim `.kb` or other app-specific file types as Lisp.
-- [ ] Deferred: establish a small shared execution/diagnostic integration surface when
-  concrete companion extensions need it; do not expose private extension
-  internals or impose the generic extension as a mandatory UI dependency.
-- [ ] Keep domain-specific notebook formats, serializers/kernels, cell/ask protocols
-  and domain-specific renderers in their owning extensions. Share lower-level
-  host lifecycle utilities, not knowledge-specific notebook semantics.
-- [ ] Validate the core with small independent generic Lisp fixtures. Optional
-  applications may exercise the same protocol, without becoming hard-coded
-  commands, grammars or dependencies of extension activation/CI.
+- [#31: Improve compiler-owned Lisp authoring metadata and diagnostics](https://github.com/treytomes/wdos/issues/31)
+- [#29: Add bounded read-only inspection of standard Lisp values](https://github.com/treytomes/wdos/issues/29)
+- [#34: Keep explicit evaluation separate from observational inspection](https://github.com/treytomes/wdos/issues/34)
+- [#32: Define a versioned project action and result protocol](https://github.com/treytomes/wdos/issues/32) — existing deferred roadmap item.
+- [#33: Apply bounded execution and lifecycle policies to configured actions](https://github.com/treytomes/wdos/issues/33)
+- [#35: Present structured project diagnostics and reports without implicit execution](https://github.com/treytomes/wdos/issues/35)
+- [#36: Keep non-Lisp syntax support opt-in and project-owned](https://github.com/treytomes/wdos/issues/36)
+- [#37: Define a minimal companion-extension integration surface](https://github.com/treytomes/wdos/issues/37) — existing deferred roadmap item.
+- [#38: Keep domain-specific notebook protocols in their owning extensions](https://github.com/treytomes/wdos/issues/38)
+- [#39: Validate generic extension features with independent Lisp fixtures](https://github.com/treytomes/wdos/issues/39)
 
 App-specific profile authoring, conversation/scoring analysis, KB validation and
 proof/inference viewers are deliberately removed from the core roadmap. A project
@@ -249,18 +234,12 @@ part of this first notebook delivery.
 
 ## 6. Generic artifact and session visibility
 
-- [ ] Show project-declared artifact/release metadata, hashes and provenance
-  using a generic data model, not built-in WordNet/POS/dataset knowledge.
-- [ ] Distinguish an explicitly reported in-memory snapshot from newer on-disk
-  receipts; do not assume that opening a view reloads a program or model.
-- [ ] Offer explicit project-configured verification actions through the same
-  generic protocol, preserving their host requirements and existing semantics.
-- [ ] Show runtime version/fingerprint, host capabilities and current VM/input
-  state, including application reads and debugger suspension.
-- [ ] Route network-dependent operations only to a supported, explicitly chosen
-  host; do not pretend the extension's Node terminal supplies Tauri networking.
-- [ ] Never automatically download/activate project data, clean staging directories,
-  replace loaded state or invent a trusted publishing endpoint.
+- [#40: Show generic project artifact metadata, hashes and provenance](https://github.com/treytomes/wdos/issues/40)
+- [#43: Distinguish loaded snapshots from newer on-disk artifact receipts](https://github.com/treytomes/wdos/issues/43)
+- [#42: Expose explicit project verification actions through the generic protocol](https://github.com/treytomes/wdos/issues/42)
+- [#41: Show runtime identity, capabilities and actual VM input state](https://github.com/treytomes/wdos/issues/41)
+- [#44: Route network operations only to explicitly selected capable hosts](https://github.com/treytomes/wdos/issues/44)
+- [#45: Preserve non-executing artifact views and explicit data/publication authority](https://github.com/treytomes/wdos/issues/45)
 
 ## Delivery order and foundations
 
@@ -268,13 +247,8 @@ Recommended order: project configuration/indexing → real preview → Test
 Explorer → package/preview workflow → Lisp notebooks → generic Lisp inspection →
 generic artifact/session visibility.
 
-- [ ] Consolidate shared Node-host lifecycle and capability policies where
-  appropriate, retaining distinct batch and interactive behavior.
-- [ ] Extend typed coverage to compiler results, host lifecycle events,
-  debugger snapshots and the remaining extension modules.
-- [ ] Cache immutable metadata and coordinate indexes with correct
-  fingerprint/source invalidation.
-- [ ] Add multi-root MCP support and a restart picker based on actual protected
-  runtime restart snapshots.
-- [ ] Keep regression, packaged-extension and real VS Code tests for each
-  delivered increment; record physical/native acceptance separately.
+- [#46: Consolidate shared Node-host lifecycle and capability policies](https://github.com/treytomes/wdos/issues/46)
+- [#47: Extend typed coverage across VS Code extension boundaries](https://github.com/treytomes/wdos/issues/47)
+- [#48: Cache immutable metadata with fingerprint and source invalidation](https://github.com/treytomes/wdos/issues/48)
+- [#49: Add multi-root MCP support and a protected-snapshot restart picker](https://github.com/treytomes/wdos/issues/49)
+- [#50: Retain regression, packaged and native VS Code evidence for each increment](https://github.com/treytomes/wdos/issues/50)

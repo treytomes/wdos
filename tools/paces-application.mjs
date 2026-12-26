@@ -1,4 +1,5 @@
 /** Standalone packaging/actual compiled host checks. No sibling checkout required. */
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -22,7 +23,7 @@ import { ATLAS, check, group, report, pageOf, makeKeyboard } from './paces-fixtu
 import { spawnNodeWorker } from './repl-worker-node.mjs';
 import { CHECKER_PNG } from './images-fixtures.mjs';
 
-const temporary = await mkdtemp('/tmp/opencode/paces-application-');
+const temporary = await mkdtemp(join(tmpdir(), 'paces-application-'));
 const source = join(temporary, 'source'), manifest = join(temporary, 'manifest.json');
 const program = `(require "helper.lisp")
 (write (list helper-main? (main-module?)
@@ -280,6 +281,19 @@ try {
       assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));
       assert.equal(p.text.inputActive,false);assert.deepEqual(p.faults,[]);
       assert.equal(p.application.files.openHandles,0);
+    } finally {p.application.dispose();}
+  });
+  await check('bitmap-limit: standalone entry can request 256 without personal initialization',async()=>{
+    const code = `(hash-table-set! *env* 'bitmap-limit 256)
+      (define images (map (lambda (i) (make-image 1 1)) (iota 65)))
+      (write (list (bitmap-limit) (length images))) (newline)
+      (for-each release-image! images)`;
+    const p=host(await decodeAppBundle({format:1,name:'capacity',version:'1',entry:'init.lisp',args:[],files:[data('init.lisp',code)]}));
+    try {
+      await until(p,()=>p.application.machine.status==='halted');
+      assert.equal(p.application.machine.exitCode,0,p.rows());
+      assert.match(p.rows(),/\(256 65\)/u);
+      assert.equal(p.application.machine.host._graphics.bitmaps.bytes,0);
     } finally {p.application.dispose();}
   });
   await check('actual compiled app failures end with status1, not debugger or REPL',async()=>{

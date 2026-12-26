@@ -16,6 +16,7 @@
 ;;;  11  the plainest text for a pattern          regex-test-11-plain.lisp
 ;;;  12  case folding past Latin-1                regex-test-12-unicode.lisp
 ;;;  13  Unicode's digits and spaces              regex-test-13-digit-and-space.lisp
+;;;  14  Bounded declarations and metadata        regex-test-14-bounds.lisp
 ;;;
 ;;; This file loads all seven in order and runs every check once, as the final
 ;;; test of the whole library. A part on its own is run the same way, with its
@@ -47,5 +48,6 @@
 (load "regex-test-11-plain.lisp")
 (load "regex-test-12-unicode.lisp")
 (load "regex-test-13-digit-and-space.lisp")
+(load "regex-test-14-bounds.lisp")
 
 (run-tests)

@@ -1,4 +1,5 @@
 ;;; Pure finite synthesis v1 core and frozen v2 kernels. No device operations.
+(require 'random)
 ;;; Contract: docs/audio-synthesis.md. No bfxr file/algorithm compatibility.
 (define %synth-fields
   '((amplitude 0.5 0 1) (attack 0.01 0 5) (release 0.1 0 5)
@@ -13,9 +14,9 @@
 (define (%synth-seed seed)
   (unless (and (exact-integer? seed) (<= 0 seed 2147483646))
     (error "audio-synth: seed must be exact 0..2147483646"))
-  (+ (modulo seed 2147483646) 1))
-(define (%synth-next state) (modulo (* state 48271) 2147483647))
-(define (%synth-unit state) (/ (- state 1) 2147483646.0))
+  (prng-seed seed))
+(define %synth-next prng-next)
+(define %synth-unit prng-unit)
 (define (audio-synth-waveforms)
   "(audio-synth-waveforms)
 Requires audio-synth. Fresh supported waveform/version alist: square/saw/sine/triangle v1; white/breaker/tan/whistle/voice/bitnoise/rasp/fmsyn v2. Versions freeze original oscillator definitions, not bfxr compatibility or device ABI. Fixed harmonic/modulation/held-noise kernels are specified in chapter14 and docs/audio-synthesis.md; no device access."

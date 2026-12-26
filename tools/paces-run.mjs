@@ -18,6 +18,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 /** The headless pacing modules, in the order the command runs them. @type {string[]} */
 const MODULES = [
   'paces-runner.mjs',
+  'paces-sdd.mjs',
   'paces.mjs',
   'paces-layers.mjs',
   'paces-compositing.mjs',
@@ -37,6 +38,7 @@ const MODULES = [
   'paces-permissions.mjs',
   'paces-console.mjs',
   'paces-console-ui.mjs',
+  'paces-edit.mjs',
   'paces-console-view.mjs',
   'paces-text.mjs',
   'paces-clipboard.mjs',
@@ -54,6 +56,7 @@ const MODULES = [
   'paces-manual-sql.mjs',
   'paces-manual-proc.mjs',
   'paces-binary.mjs',
+  'paces-shared-libraries.mjs',
   'paces-hash.mjs',
   'paces-inflate.mjs',
   'paces-zip-library.mjs',
@@ -141,6 +144,9 @@ try {
       if (result.status === 2 && options.check !== null) continue;
       matched = true;
       if (result.status !== 0) {
+        console.error(result.signal !== null
+          ? `paces: ${module} terminated by ${result.signal}`
+          : `paces: ${module} exited with status ${result.status}`);
         process.exitCode = result.status ?? 1;
         break;
       }

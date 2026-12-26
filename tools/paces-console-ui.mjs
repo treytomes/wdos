@@ -11,6 +11,7 @@ import { readGlyphSheet } from './glyph-sheet.mjs';
 const suite = readFileSync(new URL('../tests/console-ui/test.lisp', import.meta.url), 'utf8');
 const example = readFileSync(new URL('../docs/examples/console-ui.lisp', import.meta.url), 'utf8');
 const editorSuite = readFileSync(new URL('../tests/console-ui/editor.lisp', import.meta.url), 'utf8');
+const editorScansSuite = readFileSync(new URL('../tests/console-ui/editor-scans.lisp', import.meta.url), 'utf8');
 const fileClickSuite = readFileSync(new URL('../tests/console-ui/file-double-click.lisp', import.meta.url), 'utf8');
 const textSuite = readFileSync(new URL('../tests/console-ui/text-input.lisp', import.meta.url), 'utf8');
 const fileSuite = readFileSync(new URL('../tests/editor-file/test.lisp', import.meta.url), 'utf8');
@@ -18,6 +19,8 @@ const documentSuite = readFileSync(new URL('../tests/console-ui/editor-document.
 const bufferSuite = readFileSync(new URL('../tests/console-ui/editor-buffer.lisp', import.meta.url), 'utf8');
 const largeSuite = readFileSync(new URL('../tests/console-ui/editor-large.lisp', import.meta.url), 'utf8');
 const finishingSuite = readFileSync(new URL('../tests/console-ui/editor-finishing.lisp', import.meta.url), 'utf8');
+const finishingHelpers = readFileSync(new URL('../tests/console-ui/editor-finishing-helpers.lisp', import.meta.url), 'utf8');
+const finishingLarge = readFileSync(new URL('../tests/console-ui/editor-finishing-large.lisp', import.meta.url), 'utf8');
 const menuChromeSuite = readFileSync(new URL('../tests/console-ui/menu-chrome.lisp', import.meta.url), 'utf8');
 group('console-ui standard library');
 await check('editor-file import is quiet, shipped offline and never creates a backup or device operation',async()=>{
@@ -69,6 +72,13 @@ await check('batch CLI imports console-ui and drives data without claiming nativ
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`${vm} editor linear scalar scans preserve Unicode indexes and undo/redo`, async () => {
+    const text = await typeLines(['(load "/home/editor-scans.lisp")', '(define result (run-tests/report))',
+      '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      { compiled, boot: true, lib: true, files: { '/home/editor-scans.lisp': editorScansSuite } });
+    assert.doesNotMatch(text, /error:|FAIL/u);
+    assert.ok(text.endsWith('#t\n> '), text);
+  });
   await check(`${vm} menu chrome emits final labels without transient blanks`,async()=>{
     const text=await typeLines(['(load "/home/menu-chrome-tests.lisp")','(define result (run-tests/report))',
       '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
@@ -76,10 +86,17 @@ for (const compiled of [false, true]) {
     assert.doesNotMatch(text,/error:|FAIL/u);assert.ok(text.endsWith('#t\n> '),text);
   });
   await check(`${vm} editor finishing search, scrollbars, status and cached syntax`,async()=>{
-    const text=await typeLines(['(load "/home/finishing-tests.lisp")','(define result (run-tests/report))',
-      '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
-      {compiled,boot:true,lib:true,files:{'/home/finishing-tests.lisp':finishingSuite}});
-    assert.doesNotMatch(text,/error:|FAIL/u);assert.ok(text.endsWith('#t\n> '),text);
+    // Each reference datum has a five-second budget. The large case owns a fresh editor.
+    // Keep the compiled workload together and preserve assertion order in both VMs.
+    const batches = compiled ? [finishingSuite + finishingLarge] : [finishingSuite, finishingLarge];
+    for (const batch of batches) {
+      const text = await typeLines(['(load "/home/finishing-tests.lisp")', '(define result (run-tests/report))',
+        '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      { compiled, boot: true, lib: true, files: { '/home/finishing-tests.lisp':
+        "(require 'console-ui)\n(require 'test)\n" + finishingHelpers + batch } });
+      assert.doesNotMatch(text, /error:|FAIL/u);
+      assert.ok(text.endsWith('#t\n> '), text);
+    }
   });
   await check(`${vm} editor finishing dialogs search/replace and guarded target changes`,async()=>{
     const text=await typeLines([

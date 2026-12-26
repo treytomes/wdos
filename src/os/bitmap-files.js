@@ -75,7 +75,7 @@ export class BitmapFiles {
     if (t.cancelled || this.active !== t) throw new Error('cancelled PNG reply');
     if (t.plane) {
       this.unreserve(t);
-      t.result = this.store.commit(t.plane, t.id);
+      t.result = this.store.commit(t.plane, t.id, this.store.maximum);
       t.plane = null;
     }
     t.accepted = true; this.active = null;
@@ -99,7 +99,7 @@ export class BitmapFiles {
   /** Admission is joined by Host BEFORE begin takes a snapshot or allocates.
    * Ordinary hosts keep the synchronous begin path.
    * @param {number} op @param {number} target @param {string} path */
-  async beginAdmitted(op, target, path) {
+  async beginAdmitted(op, target, path, entryLimit = 64) {
     const policy = this.policy, epoch = this.epoch;
     if (!policy || this.admitting || this.active || this.blockedClose)
       throw new Error('PNG admission unavailable/busy');
@@ -110,14 +110,14 @@ export class BitmapFiles {
     try {
       lease = await policy.acquire(op, path);
       if (epoch !== this.epoch || !lease.live()) throw new Error('cancelled PNG admission');
-      return this.begin(op, target, path, lease);
+      return this.begin(op, target, path, lease, entryLimit);
     } catch (error) {
       if (lease) await lease.finish();
       throw error;
     } finally { this.admitting = false; }
   }
   /** @param {number} op 207 load/208 save @param {number} target ID @param {string} path absolute VM path */
-  begin(op, target, path, /** @type {Lease|undefined} */ lease = undefined) {
+  begin(op, target, path, /** @type {Lease|undefined} */ lease = undefined, entryLimit = 64) {
     if (!this.vfs || this.active || this.blockedClose || pendingFileTransactions >= MAX_PENDING_FILE_TRANSACTIONS ||
         ![207, 208].includes(op) || !path.startsWith('/') || path.startsWith('/dev/') || path === '/dev')
       throw new Error('PNG file operation unavailable/busy');
@@ -129,7 +129,7 @@ export class BitmapFiles {
     /** @type {import('./png.js').BitmapPlane|null} */ let source = null;
     if (op === 207) {
       if (target !== 1) throw new Error('invalid PNG load target');
-      this.store.room(1, 1); t.id=this.store.reserveID(); this.store.reservedEntries++; t.reserved = true;
+      this.store.room(1, 1, entryLimit); t.id=this.store.reserveID(); this.store.reservedEntries++; t.reserved = true;
     } else {
       const image = this.store.get(target); pngSize(image.width, image.height);
       if (this.vfs.mutationStatus(path, 'write', false) !== STATUS.ok) throw new Error('PNG save path is read-only');

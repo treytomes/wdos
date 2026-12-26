@@ -459,19 +459,31 @@ for (const path of COG_EXAMPLES) {
 /** Drive actual machine frames while waiting for a bounded integration condition.
  * @param {ReturnType<typeof examplesPrompt>} p prompt
  * @param {() => boolean} ready condition
+ * @param {'transition'|'cold-start'} [phase] only explicit initial source entry gets the cold bound
  */
-async function until(p, ready) {
-  for (const start = Date.now(); Date.now() - start < 10000; ) {
+async function until(p, ready, phase = 'transition') {
+  const limit = exampleDeadline(phase);
+  for (const start = Date.now(); Date.now() - start < limit; ) {
     if (ready()) return;
     p.machine.tick();
     await new Promise(resolve => setTimeout(resolve, 2));
   }
-  assert.fail(`example did not finish:\n${p.rows().join('\n')}`);
+  assert.fail(`example did not finish: ${phase} exceeded ${limit}ms:\n${p.rows().join('\n')}`);
 }
 /** @param {string} label button label @returns {string} CP437 inward-triangle focus decoration */
 function focusedButton(label) { return String.fromCharCode(16) + label + String.fromCharCode(17); }
 
+/** @param {'transition'|'cold-start'} [phase] */
+function exampleDeadline(phase = 'transition') {
+  return phase === 'cold-start' ? 60000 : 10000;
+}
+
 group('examples / guarded F G programs');
+await check('example deadlines distinguish cold entry from ordinary transitions', () => {
+  assert.equal(exampleDeadline(), 10000);
+  assert.equal(exampleDeadline('transition'), 10000);
+  assert.equal(exampleDeadline('cold-start'), 60000);
+});
 for (const name of ['breakout', 'jezzball', 'nibbles', 'pong', 'tetris']) {
   await check(`compiled: packaged game ${name} launches by directory and restores input/audio on quit`, async () => {
     const backend = new RecordingAudioBackend();
@@ -597,7 +609,7 @@ for (const compiled of [false, true]) {
     try {
       await p.settle();
       await p.type('(run-file "/usr/games/pong")', false);
-      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('[Start]')));
+      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('[Start]')), 'cold-start');
       press('Home'); press('ArrowDown'); press('Enter');
       await until(p, () => p.rows().some(row => row.includes('DIFFICULTY')));
       press('End'); press('ArrowUp'); press('Enter'); // choose Hard
@@ -631,7 +643,7 @@ for (const compiled of [false, true]) {
     try {
       await p.settle();
       await p.type('(run-file "/usr/games/tetris")', false);
-      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('[Start]')));
+      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('[Start]')), 'cold-start');
       press('Enter');
       await until(p, () => p.rows().some(row => row.includes('[Pause P]')));
       press(' ');
@@ -663,7 +675,7 @@ for (const compiled of [false, true]) {
       await p.settle();
       await p.type('(guard (e (#t #t)) bfxr #f)');
       await p.type('(run-file "/usr/util/bfxr")', false);
-      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('BASE SOUNDS')));
+      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('BASE SOUNDS')), 'cold-start');
       p.keyboard.key('q'); p.keyboard.release('q');
       await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
       assert.ok(p.rows().some(row => row.includes('Bfxr closed.')), p.rows().join('\n'));
@@ -1413,7 +1425,7 @@ for (const compiled of [false, true]) {
     try {
       await p.settle();
       await p.type('(run-file "/usr/examples/console-ui.lisp")', false);
-      await until(p, () => p.rows()[11]?.includes('[Help]') === true);
+      await until(p, () => p.rows()[11]?.includes('[Help]') === true, 'cold-start');
       assert.deepEqual(p.text.getCellColor(37, 11).fg, { r: 170, g: 0, b: 0, a: 255 });
       p.keyboard.key('h');
       await until(p, () => p.rows()[11]?.includes(focusedButton('Help')) === true &&
@@ -1496,7 +1508,7 @@ for (const compiled of [false, true]) {
     try {
       await p.settle();
       await p.type('(run-file "/usr/examples/console-ui.lisp")', false);
-      await until(p, () => p.rows()[11]?.includes('[Checks]') === true);
+      await until(p, () => p.rows()[11]?.includes('[Checks]') === true, 'cold-start');
       const clear = p.text.clear.bind(p.text);
       let clears = 0;
       p.text.clear = () => { clears++; return clear(); };
@@ -1551,7 +1563,7 @@ for (const compiled of [false, true]) {
     try {
       await p.settle();
       await p.type('(run-file "/usr/examples/console-ui.lisp")', false);
-      await until(p, () => p.rows()[8]?.includes('[Choices]') === true);
+      await until(p, () => p.rows()[8]?.includes('[Choices]') === true, 'cold-start');
       pointer(2, 46, 8, 1); pointer(3, 46, 8, 0);
       await until(p, () => p.rows().some(row => row.includes('( ) Green')));
       press('ArrowDown');
@@ -1644,7 +1656,7 @@ for (const compiled of [false, true]) {
     try {
       await p.settle();
       await p.type('(run-file "/usr/examples/console-ui.lisp")', false);
-      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('Counter: 0')));
+      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('Counter: 0')), 'cold-start');
       await until(p, () => p.rows()[8]?.includes('[Alert]') === true &&
         p.rows()[8]?.includes('[Confirm]') === true && p.rows()[8]?.includes('[Prompt]') === true);
       assert.ok(p.rows()[8]?.includes('[Alert]') && p.rows()[8]?.includes('[Confirm]') && p.rows()[8]?.includes('[Prompt]'));

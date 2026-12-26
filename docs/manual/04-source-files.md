@@ -10,6 +10,22 @@ letting the file distinguish that execution from loading or importing.
 
 ## Optional system utilities
 
+The EDIT text editor is bundled at **`/usr/util/edit`**, independently of your
+home folder. In the compiled console:
+
+```lisp
+(run-file "/usr/util/edit")
+```
+
+It uses the shared editor and `console-ui` libraries. Save documents under
+`/home` or another permitted writable mount, never read-only `/usr`. Loading or
+requiring its `init.lisp` quietly installs definitions; directory `run-file`
+explicitly invokes `edit-run!`. Interactive editing is compiled-only;
+headless hosts refuse missing capabilities. It ships as Lisp source, without
+a `/bin/edit`, global `edit` launcher or startup hook. Any existing personal
+launcher is preserved, not automatically switched. Physical EDIT acceptance
+remains pending.
+
 The Bfxr-style sound workbench is bundled at **`/usr/util/bfxr`**, independently
 of your home folder. Its code and private support files are system-owned and
 read-only. In the compiled console:

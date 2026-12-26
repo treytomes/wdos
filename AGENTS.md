@@ -2,6 +2,62 @@
 
 This file captures the essential, verified information future OpenCode sessions need to work in this repo without guessing. Every line answers "Would an agent likely miss this without help?" — if not, it's left out.
 
+## Spec-driven development
+
+Follow [SDD.md](https://github.com/treytomes/spec-driven-design/blob/6686cf973e53d74a1db34ea73c3cf138b66ce427/SDD.md)
+and load the `sdd` skill before behavior-changing edits.
+
+- **No behavior change without an accepted spec issue, however small.** Name
+  the issue and compare its current contract with the owner-approved revision
+  before editing. If missing or stale, stop and offer to shape a spec.
+- Documentation, tooling, CI, dependencies and behavior-preserving refactors need
+  only an authorized lightweight issue (goal, scope, verification), not a full spec.
+- Repository: `treytomes/wdos`; default branch: `main`; owner: Trey Tomes.
+  No active Epic or GitHub Project is assumed. Setup is tracked in
+  [#8](https://github.com/treytomes/wdos/issues/8).
+- Kind labels: `epic`, `spec`, `bug`, `maintenance`. Use one lifecycle label:
+  `sdd:draft`, `sdd:accepted`, `sdd:building`, `sdd:review`, `sdd:ready`,
+  `sdd:blocked`, or `sdd:deferred`. Acceptance requires a dated owner approval
+  comment binding the contract text or fingerprint; a label alone is insufficient.
+- Owner alone decides acceptance, amendments, completion, cancellation and
+  deferral. Announce the issue/action/effect before shared writes; act only on
+  explicit authorization and record the owner's words and date.
+- Headless QA: **`npm run verify`** (Node24+, Python3, Git; `npm ci` first).
+  It checks/generates the atlas, verifies—not rebuilds—the compiler seed,
+  typechecks, and runs all registered paces. Register new pace modules in
+  `tools/paces-run.mjs`; SDD Node/Python suites are discovered automatically.
+  Existing optional sibling fixture absence is the only sibling-related skip;
+  presence plus failure must not be hidden. No new CI service skips are allowed.
+  No lint suite is configured; typecheck is required, not a lint replacement.
+- Native VS Code checks (`src-vscode-ext`: `test:vscode`, `test:preview`,
+  `test:explorer`, `test:manifests`, `test:packaging`, `test:publisher`,
+  `test:notebooks`) need extension dependencies and a display/Xvfb. They and
+  physical/manual acceptance remain separately scoped evidence, not a headless
+  pass. Do not launch the personal Tauri app automatically.
+- Report merged whole-project line coverage before/after against the 80% target,
+  including untested files; do not average overlapping suites or invent totals.
+  Coverage is reported, not gated. Until measured, mark it **UNVERIFIED**.
+- Required SDD post-merge **push workflow name**: `SDD checks`. Set
+  `SDD_REQUIRED_WORKFLOWS='SDD checks'` for the installed `watch_pr.sh` and
+  `handoff_check.sh`. Deployment/release and applicable existing CI remain
+  separate gates; an SDD pass does not certify deployment. Initial live runs and
+  branch protection are unverified/pending owner authorization.
+- Every authored commit and PR title cites a confirmed issue (`#8: ...` or
+  `owner/repo#8: ...` across repos). Use `Refs #8`, never automatic closing
+  keywords. Prefer `feature/8_short_description`; preserve unrelated work when
+  branching. Never stage or commit someone else's changes.
+- Hook: `.githooks/commit-msg`, enabled per clone by running
+  `sh .opencode/skills/sdd/scripts/install_hook.sh`. It checks reference syntax,
+  not existence or acceptance; do not bypass it.
+- Completion requires merged code, required merge-SHA push Actions success,
+  dated delivery comment/body index, applicable QA gates, then explicit owner
+  approval. Reconcile open/recently merged PRs at session start; never auto-close.
+- Installed skill source: `treytomes/spec-driven-design` commit
+  `6686cf973e53d74a1db34ea73c3cf138b66ce427` (source snapshot, not a certified release).
+  OpenCode rules in `opencode.jsonc` add approval checkpoints; alternate shell,
+  scripts, HTTP/MCP paths and overriding approvals are not a security boundary.
+  Live prompt behavior remains unverified until exercised in the actual client.
+
 ## Commands
 
 | Command | What it does |

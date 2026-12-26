@@ -1,6 +1,8 @@
 /** Fast regression checks for selection, diagnostics and timing. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +25,26 @@ function run(file, args) {
 }
 
 group('pace runner');
+
+await check('child termination names the module and exit status or signal', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wdos-runner-'));
+  try {
+    const runner = join(root, 'paces-run.mjs');
+    copyFileSync(RUNNER, runner);
+    copyFileSync(join(HERE, 'paces-options.mjs'), join(root, 'paces-options.mjs'));
+    const child = join(root, 'paces-path.mjs');
+    writeFileSync(child, 'process.exit(7);');
+    const exited = run(runner, ['--module', 'path']);
+    assert.equal(exited.status, 7);
+    assert.match(exited.output, /paces-path\.mjs exited with status 7/u);
+    if (process.platform !== 'win32') {
+      writeFileSync(child, "process.kill(process.pid, 'SIGTERM');");
+      const signalled = run(runner, ['--module', 'path']);
+      assert.equal(signalled.status, 1);
+      assert.match(signalled.output, /paces-path\.mjs terminated by SIGTERM/u);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 
 await check('options parse repeated modules, literal check text and browser ports', () => {
   const options = parsePaceOptions(['--module', 'path', '--module', 'vfs', '--check', '[literal]', '--timing']);

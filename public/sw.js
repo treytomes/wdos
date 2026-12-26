@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'e1324c65e764';
+const VERSION = '548b31006370';
 const CACHE = `wdos-${VERSION}`;
 
 // What another app shares with the installed app (the manifest's
@@ -124,6 +124,7 @@ const PRECACHE = [
   './docs/manual/18-xml.html',
   './docs/manual/19-raster-drawing.html',
   './docs/manual/20-svg-graphics.html',
+  './docs/manual/21-shared-data-and-math.html',
   './docs/applications/eliza.app.json',
   './lib/console-event.lisp',
   './lib/input-event.lisp',
@@ -177,6 +178,15 @@ const PRECACHE = [
   './lib/console-view.lisp',
   './lib/view-svg.lisp',
   './lib/editor-file.lisp',
+  './lib/utf8.lisp',
+  './lib/file-data.lisp',
+  './lib/grfon.lisp',
+  './lib/dotenv.lisp',
+  './lib/sexp.lisp',
+  './lib/random.lisp',
+  './lib/data-table.lisp',
+  './lib/sha256.lisp',
+  './lib/vector-math.lisp',
   './lib/xml.lisp',
   './lib/raster.lisp',
   './lib/svg.lisp',
@@ -260,6 +270,18 @@ const PRECACHE = [
   './usr/util/bfxr/support/controls.lisp',
   './usr/util/bfxr/support/console.lisp',
   './usr/util/bfxr/README.md',
+  './usr/util/edit/init.lisp',
+  './usr/util/edit/help.lisp',
+  './usr/util/edit/app/application.lisp',
+  './usr/util/edit/app/chrome.lisp',
+  './usr/util/edit/app/editing.lisp',
+  './usr/util/edit/app/files.lisp',
+  './usr/util/edit/app/search.lisp',
+  './usr/util/edit/app/workspace.lisp',
+  './usr/util/edit/model/document.lisp',
+  './usr/util/edit/model/search.lisp',
+  './usr/util/edit/model/workspace.lisp',
+  './usr/util/edit/README.md',
   './src/cog/numbers.js',
   './src/cog/printer.js',
   './src/cog/programs.js',

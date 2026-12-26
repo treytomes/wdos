@@ -52,6 +52,15 @@ export const COG_LIBRARY = Object.freeze([
   'lib/console-view.lisp',
   'lib/view-svg.lisp',
   'lib/editor-file.lisp',
+  'lib/utf8.lisp',
+  'lib/file-data.lisp',
+  'lib/grfon.lisp',
+  'lib/dotenv.lisp',
+  'lib/sexp.lisp',
+  'lib/random.lisp',
+  'lib/data-table.lisp',
+  'lib/sha256.lisp',
+  'lib/vector-math.lisp',
   'lib/compiler/syntax-rules.lisp',
   'lib/core.lisp',
   'lib/format.lisp',
@@ -356,7 +365,7 @@ export function createCogKernel(options = {}) {
     s.envWidth = width;
   };
 
-  /** Snapshot only the three builtin data-settings slots, not arbitrary heap
+  /** Snapshot only the four builtin data-settings slots, not arbitrary heap
    * mutations. Standard setters replace their copied data; this is a shallow
    * entry/binding checkpoint, not an environment transaction or a deep copy.
    * @param {PromptState} s current reference session @returns {()=>void} retry undo */
@@ -365,7 +374,7 @@ export function createCogKernel(options = {}) {
     const initialWidth=s.envWidth;
     const value = binding?.value, bound = binding?.bound ?? false, macro = binding?.macro ?? null;
     const table = value instanceof HashTable ? value : null;
-    const keys = [sym('tab-width'), sym('prompt'), sym('presentation')];
+    const keys = [sym('tab-width'), sym('bitmap-limit'), sym('prompt'), sym('presentation')];
     /** @type {Array<readonly [unknown, {key:unknown,value:unknown}]>} */
     const entries = [];
     if (table) for (const [key, entry] of table.map) {
