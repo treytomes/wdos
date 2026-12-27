@@ -661,6 +661,67 @@ async function settleCall(host, packet) {
   throw new Error('bounded Host call did not settle');
 }
 
+// #3 and #51: a cache lease and the guest's requested count must both reach
+// bitmap admission. Legacy request 12 still defaults to 64 on a larger Host.
+for (const cached of [true, false]) {
+  test(`PNG quota crossover: ${cached ? 'with' : 'without'} preview cache admission`, async () => {
+    const vfs = createRoot(), path = '/tmp/quota.png';
+    const plane = { width: 1, height: 1, data: new Uint8ClampedArray([1, 2, 3, 255]) };
+    const bytes = encodePng(plane);
+    const fd = await vfs.open(path, OPEN.write | OPEN.create | OPEN.truncate);
+    assert.ok(fd >= 0);
+    try { assert.equal(await vfs.write(fd, bytes), bytes.length); }
+    finally { assert.equal(await vfs.close(fd), 0); }
+    const host = new Host({ memory: new Memory(), terminal: { print() {}, clear() {} }, vfs, maxBitmapEntries: 96 });
+    const store = host._graphics.bitmaps;
+    host.bitmapFiles.codec = createPreviewPngCodec();
+    const leases = [];
+    if (cached) host.bitmapFiles.policy = {
+      encodedLimit: 4 * 1024 * 1024,
+      async acquire(op, file) {
+        assert.equal(op, 207); assert.equal(file, path);
+        const lease = { finishes: 0 };
+        leases.push(lease);
+        return { live: () => lease.finishes === 0, finish: () => { lease.finishes++; } };
+      },
+    };
+    const legacy = hostPacket(207, 1, path);
+    async function load(limit) {
+      const packet = new Uint8Array(legacy.length + 4);
+      new DataView(packet.buffer).setUint32(0, limit, true);
+      packet.set(legacy, 4);
+      for (let i = 0; i < 2000; i++) {
+        host.memory.writeBytes(256, packet);
+        const status = host.syscall(31, 15, 256, packet.length);
+        await new Promise(resolve => setImmediate(resolve));
+        if (status !== STATUS.pending) return status;
+      }
+      assert.fail('quota-aware PNG call did not settle');
+    }
+    const add = () => ({ ...plane, data: plane.data.slice() });
+    try {
+      for (let i = 0; i < 64; i++) store.add(add());
+      assert.equal(await settleCall(host, legacy), STATUS.invalid);
+      assert.equal(await load(96), legacy.length + 4, '65th PNG should succeed with 96 requested');
+      const reply = new DataView(host.memory.readBytes(256, 16).slice().buffer);
+      assert.equal(reply.getUint32(0, true), 96);
+      assert.deepEqual(store.get(reply.getUint32(12, true)), plane);
+      assert.equal(store.entries.size, 65);
+      assert.equal(await load(64), STATUS.invalid);
+      assert.equal(await load(0), STATUS.invalid);
+      for (let i = 65; i < 96; i++) store.add(add(), 96);
+      assert.equal(await load(256), STATUS.invalid, 'the Host ceiling wins');
+      assert.equal(store.entries.size, 96);
+      assert.equal(store.bytes, 96 * 4);
+      assert.equal(store.reservedEntries, 0); assert.equal(store.reservedBytes, 0);
+      assert.equal(host.bitmapFiles.decodes, 1);
+      assert.equal(leases.length, cached ? 4 : 0);
+      for (const lease of leases) assert.equal(lease.finishes, 1);
+    } finally { host.closeFiles(); }
+    assert.equal(store.bytes, 0);
+  });
+}
+
 test('actual Hosts refuse a third opted-in PNG before bitmap snapshot or codec allocation', async () => {
   const admission = new CacheAdmission();
   let release;

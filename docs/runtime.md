@@ -11,11 +11,12 @@ document only says how the compiled form keeps that behavior.
 
 ## Current console, input and graphics boundary
 
-The integrated source uses ABI 25. F1 console state/drawing/batching, terminal
+The integrated source uses ABI 26. F1 console state/drawing/batching, terminal
 ports, frame/time and CSS page-size queries and F2 borrowed off/solid-color/text
-layers work in both evaluators. G2 general keyboard/resize/recovery and G4
+layers work in both evaluators. G2 keyboard/resize/recovery, G3 pointer/wheel and G4
 explicit Unicode commits/composition/edit/replacement share the terminal input
-owner, with candidate/context controls 32/33 under syscall 27. Graphics remains
+owner. Terminal requests 31–33 under syscall 27 handle position conversion,
+candidate geometry and surrounding context. Graphics remains
 syscall 31. No new value-type layout is required by these additions.
 
 Compiler-owned prompt-symbol snapshots are transient trusted-read metadata,

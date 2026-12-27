@@ -950,5 +950,7 @@ sections of `docs/audio.md`:
 | Audio clock/replay/halt/reboot/blur/background/restore | 6, 7, 8, 10 |
 
 This historical mapping does not describe current implementation status.
-H2/H3/H4 are implemented; outstanding H5 physical/browser/Tauri certification
-remains open.
+H2/H3/H4 are implemented. H5 passed for the tested Ubuntu/Tauri and Linux
+Chromium 152 setup after the sleep/wake bridge fix. The original failure remains
+historical evidence. Other platforms, engines and numerical latency are not
+certified. See the [scoped retest](manual/14-finite-audio.md).

@@ -1040,6 +1040,29 @@ await check('compiled native trap aborts only unfinished upload and preserves ea
   assert.equal(backend.events.filter(e=>e.kind==='start').length,2,result);
   assert.equal(backend.events.filter(e=>e.kind==='stop').length,2,result);
 });
+await check('compiled legacy five-second PCM uses 125 worker writes and releases playback', async () => {
+  const backend = new RecordingAudioBackend();
+  const original = AudioProvider.prototype.write;
+  let writes = 0, bytes = 0;
+  AudioProvider.prototype.write = function (handle, data) {
+    writes++; bytes += data.byteLength;
+    return original.call(this, handle, data);
+  };
+  let output;
+  try {
+    output = await typeLines([
+      '(define sample5 (audio-clip (make-vector 240000 0) 48000))',
+      '(audio-play! sample5 0)', '(audio-clip-duration sample5)', '(audio-stop-all!)',
+    ], { compiled: true, audio: () => backend });
+  } finally { AudioProvider.prototype.write = original; }
+  assert.doesNotMatch(output, /error:/u);
+  assert.match(output, /> 5\n/u);
+  assert.equal(writes, 125);
+  assert.equal(bytes, 480000);
+  assert.equal(backend.events.filter(event => event.kind === 'start').length, 1);
+  assert.equal(backend.voices.size, 0);
+});
+
 await check('compiled long-form maximum public clip passes the actual worker binary bridge',async()=>{
   const backend=new RecordingAudioBackend();
   let writes=0;

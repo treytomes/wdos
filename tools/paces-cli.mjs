@@ -430,6 +430,52 @@ try {
     assert.deepEqual(output.listeners('error'), [onError]);
     assert.equal(output.listenerCount('close'), 0);
   });
+  await check('stale size reports charge actual disk snapshots and release reservations once', async () => {
+    const root = await mkdtemp(join(folder, 'stale-'));
+    await writeFile(join(root, 'snapshot'), new Uint8Array(MAX_BYTES));
+    const bridge = diskBridge(root);
+    const provider = new ScopedHostProvider({ ...bridge,
+      async stat(name) { return { ...await bridge.stat(name), size: 1 }; },
+    });
+    const a = await provider.open('/snapshot');
+    assert.ok(a >= 0);
+    assert.equal(provider.bytes, MAX_BYTES, 'charge the actual snapshot');
+    const b = await provider.open('/snapshot');
+    assert.ok(b >= 0);
+    assert.equal(provider.bytes, 2 * MAX_BYTES);
+    assert.equal(await provider.open('/snapshot'), STATUS.noSpace);
+    assert.equal(provider.pendingOpens, 0);
+    assert.equal(provider.discard(a), STATUS.ok);
+    assert.equal(provider.discard(a), STATUS.badHandle);
+    assert.equal(provider.bytes, MAX_BYTES);
+    assert.equal(await provider.close(b), STATUS.ok);
+    assert.equal(await provider.close(b), STATUS.badHandle);
+    assert.equal(provider.bytes, 0);
+    assert.equal(provider.openHandles, 0);
+  });
+
+  await check('full buffer overwrites preserve accepted bytes at the aggregate disk cap', async () => {
+    const root = await mkdtemp(join(folder, 'overwrite-'));
+    const file = join(root, 'data');
+    await writeFile(file, new Uint8Array(MAX_BYTES));
+    const provider = new ScopedHostProvider(diskBridge(root, { writable: true }));
+    const held = await provider.open('/data');
+    const fd = await provider.open('/data', OPEN.read | OPEN.write);
+    assert.ok(held >= 0 && fd >= 0);
+    assert.equal(provider.bytes, 2 * MAX_BYTES);
+    for (const value of [17, 42]) {
+      assert.equal(provider.seek(fd, 0, SEEK.start), 0);
+      assert.equal(provider.write(fd, new Uint8Array(MAX_BYTES).fill(value)), MAX_BYTES, 'overwrite in place');
+      assert.equal(provider.bytes, 2 * MAX_BYTES);
+    }
+    assert.equal(provider.write(fd, Uint8Array.of(99)), STATUS.noSpace);
+    assert.equal(await provider.close(fd), STATUS.ok);
+    assert.equal(provider.bytes, MAX_BYTES);
+    assert.equal(await provider.close(held), STATUS.ok);
+    assert.equal(provider.bytes, 0);
+    assert.deepEqual(await readFile(file), Buffer.alloc(MAX_BYTES, 42));
+  });
+
   await check('scoped native workspace quota refuses initial writes without creating files and preserves accepted operations', async () => {
     const native = join(folder, 'quota');
     await mkdir(native);

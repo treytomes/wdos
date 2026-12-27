@@ -1,9 +1,13 @@
 # EDIT source migration
 
 Issue [#25](https://github.com/treytomes/wdos/issues/25) is the accepted contract.
-Owner acceptance on 2026-12-22 binds contract SHA-256
+The original owner acceptance on 2026-12-22 covered contract SHA-256
 `66acd83bc569110e59ba48fd1750f8e2b8c06c73465b53dcfccc30e6963e5525`.
-This document records provenance, not a second work-status contract.
+The [accepted source-removal amendment](https://github.com/treytomes/wdos/issues/25#issuecomment-7981282440)
+supersedes that revision. The complete amended contract SHA-256 is
+`81d7e83e241ef4120194922b72a46f0bbe9ea3094af86c0992f558de279ea061`.
+All removal and launcher gates in #25 still apply. This document records
+provenance, not completion or authorization to bypass those gates.
 
 The source is the current working tree of `lisp-wdos/util/edit`, captured on
 2026-12-22, including uncommitted EDIT work. Repository HEAD at capture was

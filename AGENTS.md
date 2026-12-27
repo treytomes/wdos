@@ -674,8 +674,12 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 - **F4 ships owned immutable bitmap construction/snapshots/drawing and PNG files.**
   `make-image`, `image?`, `image-width/height`, `image-pixel`, `image-region`,
   `draw-image`, `release-image!` are boot-loaded opaque immutable CPU resources.
-  Rectangles are origin/positive-size, not F3 corners;64 images/32MiB per Host,
-  4096/axis and4194304 pixels. Graphics12 operations200–205 are synchronous;
+  Rectangles are origin/positive-size, not F3 corners. The default request is 64
+  images; the `bitmap-limit` symbol in `*env*` requests 1–256 subject to the
+  immutable Host maximum (default 256). The separate 32 MiB backing limit,
+  4096/axis and 4194304 pixels per image still apply. See
+  [bitmap transport](docs/graphics-boundary.md) and [Chapter 12](docs/manual/12-console-input-and-layers.md).
+  Graphics request 12 operations 200–205 are synchronous;
   206 batches via13/14 (60 explicit draws:one2880-byte post). Release drains
   drawing; regions own copies. Live/stale wrappers refuse session writer/reader.
   Reset frees backing, IDs never reuse across Host instances. Headless Hosts
@@ -854,7 +858,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 - **Compiler tooling is compiler-owned and separate from the live REPL.** `compiler-analyze` consumes bounded URI/source/import snapshots and returns API-1 diagnostics, scalar source spans, binding IDs/scopes, expansions with macro origins and dependencies. Source mode installs safe procedure/record declarations and literal data in private public cells; module mode does not. Ordinary forms are not run, but arbitrary macros still require an isolated VM. Analysis restores compiler state and does not mutate input document objects; normal compile-file still emits deferred failures. `src-vscode-ext/` uses cancellable fresh Wasm sessions, a pooled reader, dependency invalidation and fingerprinted clean builds. Worker-only lifecycle messages distinguish prompts, continuation, application reads and debugger suspension; application input never completes an editor request. Check `--module vscode-ext`; compiler changes still require `npm run compiler`.
 
-- **G4 text is explicit opt-in, not REPL paste or a Unicode console font.** ABI 25 supports mask499 with text/composition/edit/replacement; default general mask19 remains keyboard/resize/recovery. `set-input-text-caret!` uses terminal32 and revision-tagged `set-input-text-context!` terminal33; G3 geometry31 remains unallocated. Text-selected keys have char `#f`; committed text/replacement is the sole insertion path. Context windows are at most3000 UTF-8 bytes with scalar selection offsets; <=64KiB commits reserve all queue parts atomically. The native owner proxy is transient and external editable focus remains excluded. Native Chromium fixture `tools/browser/g4-native-text.html` proves basic typing/selection/cleanup, not OS IME/clipboard behavior. Check `--module text` and `--module cog-kernel --check G4`.
+- **G4 text is explicit opt-in, not REPL paste or a Unicode console font.** ABI 25 originally supported mask 499 with default 19. ABI 26 supports 511 with default 31; text/composition/edit/replacement still require opt-in. `set-input-text-caret!` uses terminal32 and revision-tagged `set-input-text-context!` terminal33; G3 position conversion uses terminal request 31. Text-selected keys have char `#f`; committed text/replacement is the sole insertion path. Context windows are at most3000 UTF-8 bytes with scalar selection offsets; <=64KiB commits reserve all queue parts atomically. The native owner proxy is transient and external editable focus remains excluded. Native Chromium fixture `tools/browser/g4-native-text.html` proves basic typing/selection/cleanup, not OS IME/clipboard behavior. Check `--module text` and `--module cog-kernel --check G4`.
 
 - **Prompt completion uses trusted snapshots, not live per-key VM queries.** Ctrl+Left/Right traverse scalar-indexed Lisp tokens; Ctrl+Space performs whole-symbol completion/common-prefix extension. Tab is unchanged. `editor-tokens.js` bounds and validates snapshots; only trusted initial REPL/debugger reads receive them, never application/continuation input. The protected `prompt_symbols` runtime export preserves frames/depth and its worker-local `read_line` stop=-5 capture never reaches the Host. Caches are transient and refresh at prompt acquisition; unsupported CP437 scalars and over-limit candidate sets produce no completion. Check `--module editor-tokens` and `--module cog-kernel --check "symbol completion"`.
 
