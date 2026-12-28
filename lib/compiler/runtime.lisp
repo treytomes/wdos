@@ -5435,6 +5435,14 @@
   ;; The bytes of the file name names, at %read-at unless at says; answers
   ;; their count.
   (let* ((path (%machine-path name)) (fd (%open-file path)) (base (if (%pair? at) (%car at) %read-at)))
+    (%read-raw-fd who name fd base)))
+
+(define (%picker-data path listing)
+  (let* ((name (%machine-path (%string "picker" path)))
+         (fd (%syscall 8 (%stage-path name) (if listing 32769 16385) 0 0)))
+    (%memory-utf8 %read-at (%read-raw-fd "picker" name fd %read-at))))
+
+(define (%read-raw-fd who name fd base)
     (if (%fx< fd 0) (%file-failed who (if who fd -2) name))
     ;; The bytes go one after another from %read-at, the memory grown for
     ;; them, and are decoded once they are all there, so no character is cut
@@ -5453,7 +5461,7 @@
                 ((%eq? count 0)
                  (%syscall 9 fd 0 0 0)
                  total)
-                (else (loop (%fx+ total count)))))))))
+                (else (loop (%fx+ total count))))))))
 
 (define (%memory-room end)
   ;; Grow the memory to hold at least end bytes.

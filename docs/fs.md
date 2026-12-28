@@ -1277,3 +1277,15 @@ This design-stage sequence is historical. Its results and checks live in
    (D1): `/home` is its own mount, `createRoot({ home })` takes the OPFS
    provider, the page hands over its store, both evaluators poll a `-1` by
    replaying the line, and `load` runs a script.
+
+
+## Private file-picker metadata
+
+The two evaluators use `%picker-data` with exact read-only open modes 16385
+(metadata) and 32769 (bounded directory). The descriptor contains a copy of
+metadata, never a handle to the selected file. Stat replies distinguish a file,
+directory, absence and an unsupported target; rejection is not absence. Tokens
+are transient comparisons, not authority. Lists carry a one-character kind
+prefix and a name per line; names containing controls are refused. The native
+picker stops at entry 257 before filtering or returning any list. Ordinary
+file opens, `directory?` and `directory-list` keep their existing semantics.

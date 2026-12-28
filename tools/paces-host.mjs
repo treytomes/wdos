@@ -197,6 +197,53 @@ function mountOf() {
   return { vfs, host };
 }
 
+await check('picker snapshots are metadata only, bounded, read-only and scoped to the mounted provider', async () => {
+  for (const root of ['/home', '/mnt/host']) {
+    const fixture = fakeHost();
+    const bridge = { ...fixture, async pickerList(/** @type {string} */ path) {
+      const entries = await fixture.list(path);
+      if (entries.length > 256) throw new RangeError();
+      return entries;
+    }};
+    const { files, dirs, others, calls } = bridge;
+    const vfs = createRoot({ host: bridge, home: new HostProvider(bridge) });
+    const start = vfs.openHandles;
+    /** @param {string} path @param {number} flags */
+    async function snapshot(path, flags) {
+      const fd = await vfs.open(path, flags);
+      assert.ok(fd >= 0, `${path}: ${fd}`);
+      try {
+        const data = new Uint8Array(65536);
+        const count = await vfs.read(fd, data);
+        assert.ok(count >= 0);
+        return new TextDecoder().decode(data.subarray(0, count));
+      } finally { assert.equal(await vfs.close(fd), 0); }
+    }
+    assert.equal(await snapshot(root, 32769), '');
+    for (let i = 0; i < 256; i++) files.set(`f${i}`, Uint8Array.of(1));
+    assert.equal((await snapshot(root, 32769)).split('\n').length, 256);
+    const token = await snapshot(`${root}/f1`, 16385);
+    assert.ok(token.startsWith('f'));
+    files.set('f256', Uint8Array.of(3));
+    assert.equal(await vfs.open(root, 32769), STATUS.invalid);
+    const ordinary = await vfs.open(root, OPEN.read);
+    assert.ok(await vfs.scan(ordinary, 258, new Uint8Array(32)) > 0);
+    assert.equal(await vfs.close(ordinary), 0);
+    dirs.add('switch');
+    assert.match(await snapshot(`${root}/switch`, 16385), /^d:/u);
+    dirs.delete('switch'); files.set('switch', Uint8Array.of(4));
+    assert.equal(await vfs.open(`${root}/switch`, 32769), STATUS.invalid);
+    others.add('pipe');
+    assert.match(await snapshot(`${root}/pipe`, 16385), /^x:/u);
+    const pending = vfs.open(`${root}/f1`, 16385);
+    vfs.remount(root, new HostProvider(bridge));
+    assert.equal(await pending, STATUS.invalid);
+    assert.notEqual(await snapshot(`${root}/f1`, 16385), token);
+    assert.equal(vfs.openHandles, start);
+    assert.equal(calls.some(call => call.name === 'read' || call.name === 'write'), false);
+  }
+});
+
 await check('the host mounts at /mnt/host, and /mnt says where it is', async () => {
   const { vfs } = mountOf();
   assert.ok(vfs.mounts.includes('/mnt/host'), 'the table has the host at /mnt/host');

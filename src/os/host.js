@@ -715,6 +715,9 @@ export class Host {
     if ('status' in found) return found.status;
 
     const requested = Math.trunc(flags) || OPEN.read;
+    // Private selector metadata descriptors: stat and bounded directory respectively.
+    if (requested === 16385 || requested === 32769)
+      return this._join(`picker:${requested}:${found.path}`, () => this._takeHandle(found.path, requested));
     const known = OPEN.read | OPEN.write | OPEN.create | OPEN.truncate;
     if (requested < 0 || (requested & known) !== requested) return STATUS.invalid;
 

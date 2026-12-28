@@ -6,6 +6,7 @@ import { resolve, relative } from 'node:path';
 import { COG_LIBRARY } from '../../src/cog/kernel.js';
 import { SEED_FILES } from '../../src/cog/programs.js';
 import { COG_UTILITIES } from '../../src/cog/utilities.js';
+import { HostProvider } from '../../src/fs/providers/host.js';
 import { MemoryProvider } from '../../src/fs/providers/memory.js';
 import { createRoot } from '../../src/fs/root.js';
 import { OPEN, SEEK } from '../../src/fs/status.js';
@@ -140,6 +141,69 @@ if (!['model','files','editing','search','workspace','scale','syntax-scale'].inc
       return bytes;
     }finally{p.vfs.close(fd);}
   }
+  await check('compiled EDIT picker uses metadata only and recovers from refused reads',async()=>{
+    const p=prompt(),owner=p.text.consoleInput;
+    let count=4, denied=false, reads=0, writes=0, lists=0;
+    const data=new TextEncoder().encode('selected');
+    const bridge={
+      async stat(path) {
+        if(!path)return {kind:'dir',identity:'root'};
+        if(path==='init.lisp')throw {kind:'not-found'};
+        return {kind:'file',size:path==='file0'?data.length:1073741824,identity:path};
+      },
+      async pickerList() {
+        lists++;
+        if(count>256)throw new RangeError('too many entries');
+        return Array.from({length:count},(_,i)=>({name:`file${i}`,kind:'file'}));
+      },
+      async read(path){reads++;if(denied||path!=='file0')throw {kind:'refused'};return data;},
+      async write(){writes++;throw {kind:'refused'};},
+    };
+    try {
+      await p.until(()=>p.text.inputActive);
+      p.vfs.remount('/home',new HostProvider(bridge));p.machine.kernel.requestHomeInit();
+      await p.until(()=>p.text.inputActive);
+      await p.type('(load "/usr/util/edit/init.lisp")');
+      await p.type(`(define pick (ui-file-selection-dialog "Save" 'save "/home" "file0" (lambda args #f)))`);
+      await p.type(`(%ui-file-selection-action! pick 'accept)`);
+      await p.type('(vector-ref (%ui-select-browser pick) 11)');
+      assert.ok(p.rows().includes('"/home/file0"'),p.rows().join('\n'));
+      p.vfs.remount('/home',new HostProvider(bridge));p.machine.kernel.requestHomeInit();
+      await p.until(()=>p.text.inputActive);
+      await p.type(`(if (or (%ui-file-selection-action! pick 'accept) (vector-ref (%ui-select-browser pick) 11)) #f "STALE-REFUSED")`);
+      assert.ok(p.rows().includes('"STALE-REFUSED"'),p.rows().join('\n'));
+      await p.type('(define app (edit-application))');
+      await p.type('(define original-info (%edit-document-info app))');
+      await p.type('(ui-run! app)',false);
+      await p.until(()=>owner.text.context?.text===''&&p.rows()[24]?.includes('untitled'));
+      owner.text.commit('keep',3);await p.until(()=>owner.text.context?.text==='keep');
+      p.press('F2');await p.until(()=>owner.text.context?.text==='*');
+      assert.equal(reads,0,'browsing must not request content, even if the read would fail');
+      await p.until(()=>p.rows().some(row=>row.includes('file0')));
+      count=257;p.press('F5');await p.until(()=>p.rows().some(row=>row.includes('Cannot list')));
+      assert.ok(p.rows().some(row=>row.includes('file0')));
+      count=4;p.press('Escape');await p.until(()=>owner.text.context?.text==='keep');
+      p.press('F3',{shiftKey:true});await p.until(()=>owner.text.context?.text!=='keep'&&p.rows().some(row=>row.includes('file0')));
+      p.press('Escape');await p.until(()=>owner.text.context?.text==='keep');
+      assert.equal(reads,0);assert.equal(writes,0);assert.ok(lists>=3);
+      for(denied of [true,false]){
+        p.press('F2');await p.until(()=>owner.text.context?.text==='*');
+        owner.replaceText(owner.text.context,0,1,'file0',3);
+        await p.until(()=>owner.text.context?.text==='file0');p.press('Enter');
+        await p.until(()=>owner.text.context?.text===(denied?'keep':'selected')&&
+          p.rows()[24]?.includes(denied?'Open failed':'file0'));
+        if(denied){
+          assert.ok(p.rows().some(row=>row.includes('Open failed')),p.rows().join('\n'));
+          p.machine.interrupt();await p.until(()=>p.text.inputActive&&owner.selection===0);await p.type('abort');
+          await p.type('(and (eq? original-info (%edit-document-info app)) (= (length (%edit-documents app)) 1) (not (vector-ref original-info 2)) (not (vector-ref original-info 8)) (ui-text-editor-dirty? (%edit-editor app)) (equal? (edit-application-text app) "keep") "DIRTY-SAFE")');
+          assert.ok(p.rows().includes('"DIRTY-SAFE"'),p.rows().join('\n'));
+          await p.type('(ui-run! app)',false);await p.until(()=>owner.text.context?.text==='keep');
+        }
+      }
+      assert.ok(reads>=2);assert.equal(writes,0);
+      p.machine.interrupt();await p.until(()=>p.text.inputActive&&owner.selection===0);await p.type('abort');
+    }finally{p.close();}
+  });
   await check('system EDIT command returns the path, saves to the selected home and restores ownership', async () => {
     const p = prompt(), owner = p.text.consoleInput;
     const ready = () => p.text.inputActive && owner.selection === 0;

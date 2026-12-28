@@ -726,6 +726,24 @@ export class HostFiles {
     return fd;
   }
 
+  /** @param {string} path @param {boolean} listing */
+  picker(path, listing) {
+    this.flushConsole();
+    const full = this.resolve(path);
+    const fd = this.#open(full, listing ? 32769 : 16385);
+    const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+    let text = '';
+    for (;;) {
+      const count = this.#call(SYSCALL.read, fd, this.#dataAt, this.#capacity);
+      if (count <= 0) {
+        this.#call(SYSCALL.close, fd);
+        if (count < 0) throw new FileFailure(full, count);
+        return text + decoder.decode();
+      }
+      text += decoder.decode(this.#host.memory.readBytes(this.#dataAt, count), { stream: true });
+    }
+  }
+
   /**
    * A whole file's text.
    *
@@ -1962,6 +1980,8 @@ export function installSystem(interp, files) {
   interp.primitive('change-directory', 1, 1, ([p]) =>
     guarded('change-directory', () => new MString(files.changeDirectory(path('change-directory', p)))),
   );
+  interp.primitive('%picker-data', 2, 2, ([p, listing]) =>
+    guarded('picker', () => new MString(files.picker(path('picker', p), listing !== false))));
   interp.primitive('directory-list', 1, 1, ([p]) =>
     guarded('directory-list', () => list(files.list(path('directory-list', p)).map((name) => new MString(name)))),
   );

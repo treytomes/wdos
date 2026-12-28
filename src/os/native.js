@@ -320,8 +320,13 @@ export function fsRemove(path) {
 export function fsBridge(disk = 'host') {
   return {
     safeExtraction: true,
-    stat: (path) => invokeNative('fs_stat', { disk, path }),
+    stat: (path, picker) => invokeNative('fs_stat', picker ? { disk, path, picker } : { disk, path }),
     list: (path = '') => invokeNative('fs_list', { disk, path }),
+    pickerList: async path => {
+      const entries = /** @type {{name:string,kind:string}[]} */ (await invokeNative('fs_list', { disk, path, picker: true }));
+      if (entries.length > 256) throw new RangeError('too many picker entries');
+      return entries;
+    },
     read: async (path) => new Uint8Array(/** @type {number[]} */ (await invokeNative('fs_read_bytes', { disk, path }))),
     write: (path, contents) => invokeNative('fs_write_bytes', { disk, path, contents: Array.from(contents) }),
     mkdir: (path) => invokeNative('fs_mkdir', { disk, path }),

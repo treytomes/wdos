@@ -24,7 +24,7 @@
     (dialog (ui-file-selection-dialog "Open" 'open root "*" (lambda (app value) #f)))
     (r (cdr (assq 'files (%ui-select-parts dialog size))))
     (point (list (vector-ref r 0) (vector-ref r 1)))
-    (clock get-internal-real-time) (listing directory-list) (exists file-exists?)
+    (clock get-internal-real-time) (listing %ui-picker-list) (exists file-exists?)
     (opener open-input-file) (reads 0))
     (define (sample edge at)
       (set! time at)
@@ -33,7 +33,7 @@
     (dynamic-wind
       (lambda ()
         (set! get-internal-real-time (lambda () time))
-        (set! directory-list (lambda (path) (set! reads (+ reads 1)) (listing path)))
+        (set! %ui-picker-list (lambda (path) (set! reads (+ reads 1)) (listing path)))
         (set! file-exists? (lambda (path) (error "Must not open selected file")))
         (set! open-input-file (lambda args (error "Must not read selected content"))))
       (lambda ()
@@ -48,7 +48,7 @@
         (check-false (vector-ref (%ui-select-browser dialog) 15))
         (check-false (vector-ref (%ui-select-browser dialog) 16))
         (check-false (sample 'up 230))) ; stale release cannot accept again
-      (lambda () (set! get-internal-real-time clock) (set! directory-list listing)
+      (lambda () (set! get-internal-real-time clock) (set! %ui-picker-list listing)
         (set! file-exists? exists) (set! open-input-file opener)))))
 (define-test ui-file-double-click-cancel-boundaries-and-identity
   (let* ((root (ui-file-click-fixture)) (size '(80 30)) (time 0)

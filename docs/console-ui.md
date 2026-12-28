@@ -612,6 +612,12 @@ The EDIT-style browser is separate from the older filename-only dialog:
 ```
 
 Run those individually. One constructor and painter serve both modes.
+Browsing uses metadata only. The picker refuses more than 256 entries before
+filtering, including when checking a typed path's parent. This does not limit
+ordinary `directory-list`. Inaccessible entries cannot be selected. Refresh
+failures retain the last valid listing; Cancel still works. Replace rechecks
+both parent and file identity and cancels stale confirmations after a remount.
+Only the caller may open a selected document or commit a save.
 The filename/filter field sits beside its label; separate **Files** and
 **Folders / mounts** panes have single-line frames and bounded scrollbars.
 Folders include `..` and shortcuts to `/`, `/home`, `/tmp`, and `/mnt/host`

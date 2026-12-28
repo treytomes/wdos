@@ -4,6 +4,10 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
+import { readFileSync } from 'node:fs';
+import { HostProvider } from '../src/fs/providers/host.js';
+import { SEED_FILES } from '../src/cog/programs.js';
+import { COG_LIBRARY } from '../src/cog/kernel.js';
 import { createRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
 import { typeLines } from './cog-transcripts.mjs';
@@ -45,6 +49,48 @@ await check('invalid and unmatched EDIT runner arguments fail rather than skip',
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`${vm} picker bounds filtered listings and refuses denied metadata without file I/O`, async () => {
+    let count = 256, reads = 0, writes = 0, examined = 0, denied = false;
+    /** @type {import('../src/fs/providers/host.js').HostBridge} */
+    const bridge = {
+      async stat(path) {
+        if (!path) return {kind:'dir', identity:'parent'};
+        if (path === 'init.lisp') throw {kind:'not-found'};
+        if (denied) throw {kind:'refused'};
+        return {kind:'file', size:1073741824, identity:path};
+      },
+      async pickerList() {
+        const names = [];
+        for (let i=0;i<count;i++) {
+          examined++;
+          if (i===256) throw new RangeError();
+          names.push({name:`entry${i}`,kind:'file'});
+        }
+        return names;
+      },
+      async list() { throw Error('unbounded list'); },
+      async read() { reads++; throw Error('unexpected read'); },
+      async write() { writes++; throw Error('unexpected write'); },
+      async mkdir() { throw Error('unexpected mkdir'); }, async remove() { throw Error('unexpected removal'); },
+    };
+    const vfs = createRoot({seed:[...SEED_FILES,...COG_LIBRARY.map(f=>/** @type {const} */ ([`/${f}`,readFileSync(new URL('../'+f,import.meta.url),'utf8')]))], home:new HostProvider(bridge)});
+    const setup = '(require \'console-ui)';
+    const start = '(define d (ui-file-selection-dialog "Save" \'save "/home" "entry0" (lambda args #f)))';
+    const opts = {compiled,boot:true,vfs};
+    const ok = await typeLines([setup,start,'(length (vector-ref (%ui-select-browser d) 4))',
+      "(%ui-file-selection-action! d 'accept)", '(vector-ref (%ui-select-browser d) 11)'], opts);
+    assert.match(ok, /> 256\n/u);assert.ok(ok.endsWith('> "/home/entry0"\n> '),ok);
+    count=300;examined=0;
+    const large = await typeLines([setup,start.replace('"entry0"','"*.zzz"'),
+      '(vector-ref (%ui-select-browser d) 10)', '(%ui-select-candidate! d "/home/entry0")',
+      '(vector-ref (%ui-select-browser d) 11)'],opts);
+    assert.match(large,/Cannot list/u);assert.ok(large.endsWith('> #f\n> '),large);
+    assert.equal(examined,514,'refresh and parent check stop on entry 257');
+    denied=true;count=1;
+    const refused=await typeLines([setup,start,"(%ui-file-selection-action! d 'accept)", '(vector-ref (%ui-select-browser d) 11)'],opts);
+    assert.doesNotMatch(refused,/error:/u);assert.ok(refused.endsWith('> #f\n> #f\n> '),refused);
+    assert.equal(reads,0);assert.equal(writes,0);
+  });
   await check(`${vm} system EDIT boot is lazy, respects home startup and leaves bare sessions alone`, async () => {
     const absent = '(guard (e (#t #t)) edit-run! #f)';
     for (const init of ['', '(define unrelated 42)', '(define saw-edit (procedure? edit)) (define (edit) 42)']) {
