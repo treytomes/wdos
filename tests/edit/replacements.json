@@ -1,0 +1,47 @@
+{
+  "issue": 67,
+  "files": [
+    {
+      "path": "app/application.lisp",
+      "originalSha256": "b060c4bb545abfbce2100a04686fcad672f741cc9447a61c61ce85e8a85a08fb",
+      "destination": "usr/util/edit/app/application.lisp",
+      "bytes": 13356,
+      "sha256": "0a7d733fe0407200566ab82757e2107637285a322e5f2b3bb7e86dcb7bb1bfd0"
+    },
+    {
+      "path": "app/chrome.lisp",
+      "originalSha256": "f4021b0a868f4467e181084ab42776dd922c2eeb2a11aea4877ede9b9091e7c5",
+      "destination": "usr/util/edit/app/chrome.lisp",
+      "bytes": 11711,
+      "sha256": "aa5d8f6f5c02f0b0fa25a539e17fca8623c92df20e3fccfc09ab889841fcfdb8"
+    },
+    {
+      "path": "app/files.lisp",
+      "originalSha256": "cbfdffeaeded2dffd90d2298f864993a3d357f5491cd1ff889ccb262a16b48a1",
+      "destination": "usr/util/edit/app/files.lisp",
+      "bytes": 10833,
+      "sha256": "5b0ec5a66c531e9a98b0fedb1804fdf180c8c659a7623946deababd6c9323f07"
+    },
+    {
+      "path": "app/workspace.lisp",
+      "originalSha256": "2df458b3ebe57f3f06cb28f4ac4296a111481394166d311e6304b5762c1981f9",
+      "destination": "usr/util/edit/app/workspace.lisp",
+      "bytes": 8084,
+      "sha256": "717d501afc9885609e4e8b6473a5653438abbd8462b3eb48fe2e870991d9c3d7"
+    },
+    {
+      "path": "init.lisp",
+      "originalSha256": "fdabe9e2645290dc1d26f4cc119beafe8e5567f8ba41705223cb3b79641f15d7",
+      "destination": "usr/util/edit/init.lisp",
+      "bytes": 910,
+      "sha256": "795bdbea8e6e64e5351c29a842e1450c9bf95a28e31a696c0ee3efe4e194356e"
+    },
+    {
+      "path": "model/document.lisp",
+      "originalSha256": "8811b2d825c7c3c3cd43719747b2ac620bac2f53492c02761c738b12583bce76",
+      "destination": "usr/util/edit/model/document.lisp",
+      "bytes": 4076,
+      "sha256": "1d18a0e7eaba23710911102017590b3a459d806f0eec025ea1e296272e492626"
+    }
+  ]
+}

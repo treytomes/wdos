@@ -48,14 +48,14 @@
     (files? (and usable? idle? (editor-file-io-ready?))))
     (list
       (ui-menu-heading 'file "File" 'f
-        (list (ui-menu-item 'new "New (Ctrl+N)" 'button #f (and usable? idle? (< (length (%edit-documents app)) 9)))
-          (ui-menu-item 'open "Open (F2/Ctrl+O)" 'button #f (and files? (< (length (%edit-documents app)) 9)))
-          (ui-menu-item 'close "Close" 'button #f (and usable? idle?))
-          (ui-menu-item 'save "Save (F3/Ctrl+S)" 'button #f files?)
-          (ui-menu-item 'save-as "Save As (Shift+F3)" 'button #f files?)
+        (list (ui-menu-item 'new "New (Ctrl+N)" 'button #f (and usable? idle? (< (length (%edit-documents app)) 9)) 'n)
+          (ui-menu-item 'open "Open (F2/Ctrl+O)" 'button #f (and files? (< (length (%edit-documents app)) 9)) 'o)
+          (ui-menu-item 'close "Close" 'button #f (and usable? idle?) 'c)
+          (ui-menu-item 'save "Save (F3/Ctrl+S)" 'button #f files? 's)
+          (ui-menu-item 'save-as "Save As (Shift+F3)" 'button #f files? 'a)
           (ui-menu-item 'save-all "Save All" 'button #f files?)
           (ui-menu-item 'close-all "Close All" 'button #f (and usable? idle?))
-          (ui-menu-item 'exit "Exit (Alt+X)" 'button #f idle?)))
+          (ui-menu-item 'exit "Exit (Alt+X)" 'button #f idle? 'x)))
       (ui-menu-heading 'edit "Edit" 'e
         (list (ui-menu-item 'undo "Undo (Ctrl+Z)" 'button #f (and usable? (ui-text-editor-can-undo? editor)))
           (ui-menu-item 'redo "Redo (Ctrl+Y)" 'button #f (and usable? (ui-text-editor-can-redo? editor)))
@@ -83,7 +83,7 @@
           (ui-menu-item 'documents "Documents" 'button #f usable?)
           (ui-menu-item 'next-document "Next Document (Ctrl+F6)" 'button #f (and usable? (> (length (%edit-documents app)) 1)))
           (ui-menu-item 'previous-document "Previous Document" 'button #f (and usable? (> (length (%edit-documents app)) 1)))
-          (ui-menu-item 'syntax "Lisp syntax colors" 'checkbox (vector-ref (ui-model app) 2) usable?)
+          (ui-menu-item 'syntax "Syntax colors" 'checkbox (vector-ref (ui-model app) 2) usable?)
           (ui-menu-item 'tabs "Show tabs (four-cell stops)" 'checkbox (vector-ref (%edit-editing app) 2) usable?)))
       (ui-menu-heading 'help "Help" 'h
         (list (ui-menu-item 'controls "Controls (F1)" 'button #f #t)

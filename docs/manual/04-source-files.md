@@ -17,9 +17,15 @@ home folder. At the standard compiled prompt, type:
 (edit)
 ```
 
-The system defines this zero-argument command before optional `/home/init.lisp`.
+The system defines this command before optional `/home/init.lisp`.
 Boot does not load the editor or write to your home. Calling `(edit)` runs
 `(run-file "/usr/util/edit")` and returns `"/usr/util/edit"` after Quit.
+To open one existing file instead, use `(edit "README.md")`. The name is
+relative to the current folder; absolute paths, `~/` and spaces also work.
+This starts one clean, named buffer with the original file snapshot. A missing,
+unreadable, invalid UTF-8, oversized or device path raises an error before the UI
+opens. Nothing is created or saved by launching. Read-only files can be opened;
+use Save As on a writable mount. Quit returns the same utility path.
 There is no fallback to an editor in your home. A personal definition of `edit`
 overrides the default. Switching homes in a live session retains the current
 binding unless the new initializer replaces it. Reboot with a non-overriding

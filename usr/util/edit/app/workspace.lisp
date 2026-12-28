@@ -31,12 +31,7 @@
                       (%edit-file-report! app "Open completed for a stale workspace; documents retained.")
                       (let ((doc (%edit-workspace-add! app (vector-ref data 0))))
                         ;; Construction validates/allocates before publication.
-                        (let ((metadata (vector-ref doc 4)))
-                          (vector-set! metadata 2 path) (vector-set! metadata 3 snapshot)
-                          (vector-set! metadata 4 (vector-ref data 1)) (vector-set! metadata 5 (vector-ref data 2))
-                          (vector-set! metadata 6 (vector-ref data 3)) (vector-set! metadata 7 (%editor-file-parent path)))
-                        (vector-set! doc 2 (or (string-suffix? ".lisp" (string-downcase path))
-                          (string-suffix? ".scm" (string-downcase path))))
+                        (%edit-install-file! doc data)
                         (%edit-workspace-refresh! app) (%edit-file-report! app (string-append "Opened: " path)))))))
               (lambda () (when (eq? job (vector-ref info 8)) (vector-set! info 8 #f)))))))))))
 (define (%edit-workspace-cancel-plan! app message)

@@ -2,17 +2,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
-import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { HostProvider } from '../src/fs/providers/host.js';
 import { SEED_FILES } from '../src/cog/programs.js';
 import { COG_LIBRARY } from '../src/cog/kernel.js';
+import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { createRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
 import { typeLines } from './cog-transcripts.mjs';
 import { check, group, report } from './paces-fixtures.mjs';
-import { checkPackaging, checkRuntimeBytes } from './edit/packaging.mjs';
+import { checkPackaging, checkRuntimeBytes, replacementMap } from './edit/packaging.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 /** @param {string[]} args */
@@ -35,6 +35,26 @@ await check('source integrity assertion rejects an intentionally damaged fixture
   const damaged = original.slice();
   damaged[0] = 0;
   assert.throws(() => checkRuntimeBytes(damaged, entry, 'damaged fixture'), assert.AssertionError);
+});
+await check('EDIT replacement mapping rejects drift, missing, duplicate and unapproved paths', () => {
+  const original = JSON.parse(readFileSync(root + 'tests/edit/source-manifest.json','utf8')).files;
+  const entries = JSON.parse(readFileSync(root + 'tests/edit/replacements.json','utf8')).files;
+  assert.equal(original.length,28);
+  const mapped = replacementMap(original,entries);
+  assert.deepEqual([...mapped.keys()].sort(),['app/application.lisp','app/chrome.lisp','app/files.lisp',
+    'app/workspace.lisp','init.lisp','model/document.lisp']);
+  const [one,...rest] = entries;
+  for (const invalid of [rest,[...entries,one],[one,one,...rest.slice(1)],
+    [{...one,path:'unknown.lisp'},...rest],[{...one,originalSha256:'0'.repeat(64)},...rest],
+    [{...one,destination:'usr/util/edit/help.lisp'},...rest],
+    [{...one,bytes:-1},...rest],[{...one,sha256:'not-a-hash'},...rest]])
+    assert.throws(()=>replacementMap(original,invalid),assert.AssertionError);
+  for (const file of [...entries,original.find(/** @param {{path:string}} f */ f=>f.path==='help.lisp')]) {
+    const bytes=readFileSync(root+'usr/util/edit/'+file.path);
+    checkRuntimeBytes(bytes,file,file.path);
+    bytes.writeUInt8(bytes.readUInt8(0) ^ 1, 0);
+    assert.throws(()=>checkRuntimeBytes(bytes,file,file.path),assert.AssertionError);
+  }
 });
 await check('invalid and unmatched EDIT runner arguments fail rather than skip', () => {
   for (const args of [
@@ -117,9 +137,9 @@ for (const compiled of [false, true]) {
       seedRoot(vfs, [['/home/util/edit/init.lisp', '(set! legacy-called #t)']]);
       if (directory) seedRoot(vfs, [['/usr/util/edit/README.md', 'missing initializer']]);
       const output = await typeLines(['(procedure? edit)', '(define legacy-called #f)', '(edit)',
-        '(run-file "/usr/util/edit")', 'legacy-called'], { compiled, boot: true, vfs });
+        '(run-file "/usr/util/edit")', '(guard (e (#t #t)) (edit "/home/util/edit/init.lisp") #f)', 'legacy-called'], { compiled, boot: true, vfs });
       const reason = directory ? 'run-file: file not found: /usr/util/edit/init.lisp' : 'file not found: /usr/util/edit';
-      assert.equal(output, `> #t\n> > error: ${reason}\n> error: ${reason}\n> #f\n> `, output);
+      assert.equal(output, `> #t\n> > error: ${reason}\n> error: ${reason}\n> #t\n> #f\n> `, output);
     }
   });
   await check(`${vm} packaged EDIT quiet load preserves launcher/cwd and refuses system writes`, async () => {

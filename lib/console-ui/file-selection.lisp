@@ -6,6 +6,9 @@
 (define (%ui-select-path base path)
   (when (or (not (string? path)) (> (string-length path) 512) (string-index path (integer->char 0)))
     (error "ui-file-selection-dialog: invalid path"))
+  (%ui-normalize-file-path base path))
+;; The launcher shares component checks, not the picker's 512-cell field limit.
+(define (%ui-normalize-file-path base path)
   (let* ((path (cond ((string=? path "~") "/home")
                     ((string-prefix? "~/" path) (string-append "/home/" (substring path 2 (string-length path))))
                     (else path)))

@@ -2928,9 +2928,11 @@ Requires console-ui. Retain eligible focus or focus the first enabled visible me
 `(ui-menu-heading id label mnemonic items)`  
 Requires console-ui. Construct a named pull-down heading with a one-character logical Alt mnemonic and ordinary menu items. Labels carry shortcut hints; applications own command dispatch.
 
-**`ui-menu-item`** · *procedure*  
-`(ui-menu-item id label kind value enabled?)`  
-Requires console-ui. Construct a button, checkbox or choice action with a stable ID, label, boolean value and enabled flag. State/actions remain application-owned.
+**`ui-menu-item`** · *procedure* · requires `(require 'console-ui)`
+
+`(ui-menu-item id label kind value enabled? [mnemonic])`
+
+After (require 'console-ui), construct a button, checkbox or choice with a stable ID, label, boolean value and enabled flag. An optional ASCII letter symbol marks a unique command letter before the shortcut hint in an active pull-down only. State/actions remain application-owned.
 
 **`ui-menu-item-bounds`** · *procedure*  
 `(ui-menu-item-bounds menu id)`  

@@ -630,6 +630,13 @@ Cleanup restores input/proxy/screen ownership; compiled Continue rejoins the
 scope and Abort unwinds it. Physical IME/chord/clipboard qualification is separate
 from the VM and injected-backend checks.
 
+`ui-menu-item` keeps its five fields unless given an optional sixth argument,
+a single ASCII letter symbol. For example, `(ui-menu-item 'open "Open (F2)"
+'button #f #t 'o)` marks O. Choose distinct letters within each menu. The mark
+prefers a word start before the shortcut hint. A visible mark on an enabled item
+accepts an unmodified letter press only while its pull-down is open. A held
+key does not repeat the command. Standalone menus do not gain letter shortcuts.
+
 `ui-menu-heading` and `ui-menu-bar` provide EDIT-inspired pull-downs attached
 with `ui-set-menu-bar!`, inside that same loop. The themed bar owns row0.
 F10 or Alt+heading mnemonic opens it; arrows navigate enabled actions,

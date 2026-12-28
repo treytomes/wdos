@@ -79,7 +79,7 @@ for (const compiled of [false, true]) {
     assert.doesNotMatch(text, /error:|FAIL/u);
     assert.ok(text.endsWith('#t\n> '), text);
   });
-  await check(`${vm} menu chrome emits final labels without transient blanks`,async()=>{
+  await check(`${vm} menu chrome emits final labels without transient blanks and scopes active mnemonics`,async()=>{
     const text=await typeLines(['(load "/home/menu-chrome-tests.lisp")','(define result (run-tests/report))',
       '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
       {compiled,boot:true,lib:true,files:{'/home/menu-chrome-tests.lisp':menuChromeSuite}});
@@ -284,8 +284,9 @@ for (const compiled of [false, true]) {
   });
   await check(`${vm} console-ui procedure documentation matches the authority`, async () => {
     const source = readFileSync(new URL('../lib/documentation.lisp', import.meta.url), 'utf8');
-    const entries = [...source.matchAll(/\((ui-[^ ]+) "The system" procedure "([^"]*)"\s+"(Requires console-ui\.[^"]*)"\)/gu)];
+    const entries = [...source.matchAll(/\((ui-[^ ]+) "The system" procedure "([^"]*)"\s+"((?:Requires console-ui\.|After \(require 'console-ui\),)[^"]*)"\)/gu)];
     assert.equal(entries.length, 115);
+    assert.ok(entries.some(m => m[1] === 'ui-menu-item' && m[2] === '(ui-menu-item id label kind value enabled? [mnemonic])'));
     const text = await typeLines(["(require 'console-ui)", ...entries.map(m =>
       `(equal? (documentation '${m[1]}) ${JSON.stringify(`${m[2]}\n${m[3]}`)})`)],
     { compiled, boot: true, lib: true });

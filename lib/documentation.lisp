@@ -104,8 +104,8 @@ Rendered text over8192 scalars refuses; no printing, ANSI or evaluation.")
   "Requires console-ui. Request application termination; the owning loop performs resource cleanup and restores its input/screen scopes.")
 (ui-input-boundary! "The system" procedure "(ui-input-boundary! app)"
   "Requires console-ui. End the current injected/native event batch after a screen-mode change. Discard only its already-read tail, not the native queue or held keys. This logical application boundary is not a device epoch.")
-(ui-menu-item "The system" procedure "(ui-menu-item id label kind value enabled?)"
-  "Requires console-ui. Construct a button, checkbox or choice action with a stable ID, label, boolean value and enabled flag. State/actions remain application-owned.")
+(ui-menu-item "The system" procedure "(ui-menu-item id label kind value enabled? [mnemonic])"
+  "After (require 'console-ui), construct a button, checkbox or choice with a stable ID, label, boolean value and enabled flag. An optional ASCII letter symbol marks a unique command letter before the shortcut hint in an active pull-down only. State/actions remain application-owned.")
 (ui-menu "The system" procedure "(ui-menu title rectangle items footer)"
   "Requires console-ui. Construct a framed menu descriptor with1..16 uniquely identified items and at most2 footer strings. Pure data; no screen/input acquisition or callbacks.")
 (ui-menu-rectangle "The system" procedure "(ui-menu-rectangle size width count)"

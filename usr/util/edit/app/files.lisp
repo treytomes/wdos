@@ -6,7 +6,7 @@
 (define (%edit-file-job app kind path expected completion)
   (let ((info (%edit-document-info app)))
     (vector (vector-ref info 0) (vector-ref info 1) (vector-ref (%edit-editor app) 10)
-      (if (eq? kind 'save) (edit-application-text app) #f)
+      (if (and path (memq kind '(save save-as))) (edit-application-text app) #f)
       (vector-ref info 4) (vector-ref info 5) expected path completion kind
       (%edit-target-identity app) info)))
 (define (%edit-job-current? app job)
@@ -78,6 +78,9 @@
               (vector-set! info 2 path) (vector-set! info 3 snapshot)
               (vector-set! info 4 (vector-ref job 4)) (vector-set! info 5 (vector-ref job 5))
               (vector-set! info 6 #f) (vector-set! info 7 (%editor-file-parent path))
+              (when (eq? (vector-ref job 9) 'save-as)
+                (%edit-default-syntax! (%edit-document-by-identity app (vector-ref job 0)) path)
+                (ui-invalidate! app #t))
               (ui-text-editor-mark-saved! editor (vector-ref job 2))
               (when (%edit-job-current? app job) (ui-focus! app 'document)))
             (%edit-file-report! app (string-append
@@ -91,9 +94,9 @@
       (if fresh?
         (when (vector-ref job 8) ((vector-ref job 8) app))
         (%edit-workspace-save-refused! app)))))
-(define (%edit-save-to! app filename expected completion)
+(define (%edit-save-to! app filename expected completion . as)
   (let* ((info (%edit-document-info app))
-    (job (%edit-file-job app 'save filename expected completion)))
+    (job (%edit-file-job app (if (null? as) 'save 'save-as) filename expected completion)))
     (when (vector-ref info 8) (error "EDIT: file operation already pending"))
     (vector-set! info 8 job)
     (if (not (vector-ref info 6)) (%edit-perform-save! app job)
@@ -119,7 +122,7 @@
         (let* ((info (%edit-document-info app)) (path (%editor-file-path filename))
           (expected (if (and (vector-ref info 2) (string=? path (vector-ref info 2)))
             (vector-ref info 3) (and (%editor-present? path) (editor-file-snapshot path 262147)))))
-          (%edit-save-to! app path expected completion))))))
+          (%edit-save-to! app path expected completion #t))))))
 (define (%edit-save! app as? completion)
   (let ((info (%edit-document-info app)))
     (cond

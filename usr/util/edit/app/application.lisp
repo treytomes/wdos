@@ -57,7 +57,8 @@ Construct the quiet EDIT application: up to nine documents and four shared-buffe
         ((syntax)
           (when (%edit-usable? app)
             (vector-set! (ui-model app) 2 (not (vector-ref (ui-model app) 2)))
-            (ui-invalidate! app (%edit-field app))
+            ;; The syntax toggle belongs to the document, including split views.
+            (ui-invalidate! app #t)
             (when bar (ui-menu-bar-update! app bar (%edit-headings app)))))
         ((undo redo select-all)
           (when (%edit-usable? app)

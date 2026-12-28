@@ -211,7 +211,7 @@ if (!['model','files','editing','search','workspace','scale','syntax-scale'].inc
     try {
       await p.until(ready);
       await p.type('(cd "/tmp")');
-      await p.type('(guard (e (#t "ARITY-REFUSED")) (edit 1) #f)');
+      await p.type('(guard (e (#t "ARITY-REFUSED")) (edit 1 2) #f)');
       assert.ok(p.rows().includes('"ARITY-REFUSED"'), p.rows().join('\n'));
       const oldHome = p.vfs.resolve('/home').mount.provider;
       const home = new MemoryProvider();
@@ -250,9 +250,120 @@ if (!['model','files','editing','search','workspace','scale','syntax-scale'].inc
       assert.ok(p.rows().includes('#t'), p.rows().join('\n'));
     } finally { p.close(); }
   });
+  await check('compiled EDIT cold named Markdown launch, selection, explicit save and reopen', async () => {
+    const p=prompt(), owner=p.text.consoleInput, name='/home/README.md';
+    const ready=()=>p.text.inputActive&&owner.selection===0;
+    const encode=text=>new TextEncoder().encode('\ufeff'+text.replaceAll('\n','\r\n'));
+    const initial='# Title\n', edited=initial+'o';
+    try {
+      await p.until(ready); writeFixture(p,name,encode(initial));
+      await p.type('(edit "README.md")',false);
+      await p.until(()=>owner.text.context?.text===initial&&p.rows()[24]?.includes(name)&&p.rows()[0]?.includes('File')&&p.text.getCellColor(0,1).bg.r===170);
+      assert.equal(p.text.getCellColor(0,1).bg.r,170,'caret overrides heading');
+      p.press('a',{ctrlKey:true}); await p.until(()=>p.text.getCellColor(3,1).bg.r===170);
+      p.press('End',{ctrlKey:true}); await p.until(()=>p.text.getCellColor(3,1).bg.r===0);
+      owner.text.commit('o',3); await p.until(()=>owner.text.context?.text===edited);
+      assert.deepEqual(readFixture(p,name),encode(initial),'typing outside the menu does not write');
+      p.press('s',{ctrlKey:true}); await p.until(()=>p.rows().some(row=>row.includes('Saved:')));
+      assert.deepEqual(readFixture(p,name),encode(edited));
+      p.press('q',{ctrlKey:true}); await p.until(ready);
+      await p.type('(edit "README.md")',false); await p.until(()=>owner.text.context?.text===edited&&
+        p.rows()[24]?.includes(name)&&p.text.getCellColor(0,1).bg.r===170&&p.text.getCellColor(2,1).fg.g===255);
+      const {r,g,b}=p.text.getCellColor(2,1).fg;
+      assert.deepEqual([r,g,b],[255,255,85]);
+      p.press('f',{altKey:true}); await p.until(()=>p.rows().some(row=>row.includes('Exit (Alt+X)')));
+      p.press('x'); await p.until(ready);
+      assert.ok(p.rows().includes('"/usr/util/edit"')); assert.equal(p.text.consoleScreenActive,false);
+    } finally { p.close(); }
+  });
+  await check('compiled EDIT deep named document survives Open and Save As cancellation', async () => {
+    const p=prompt(), owner=p.text.consoleInput;
+    try {
+      await p.until(()=>p.text.inputActive);
+      let dir='/home';
+      for(let i=0;i<3;i++) {dir+='/'+String(i).repeat(i===2?79:80);assert.equal(p.vfs.mkdir(dir),0);}
+      const name=dir+'/deep.md';
+      assert.equal(Buffer.byteLength(name),255);
+      await p.type(`(guard (e (#t "TOO-LONG")) (edit "${name}x") #f)`);
+      assert.ok(p.rows().includes('"TOO-LONG"'),p.rows().join('\n'));
+      assert.equal(p.text.consoleScreenActive,false);
+      writeFixture(p,name,new TextEncoder().encode('old'));
+      await p.type(`(edit ${JSON.stringify(name)})`,false);
+      await p.until(()=>owner.text.context?.text==='old'&&p.rows()[24]?.includes('deep.md'));
+      owner.text.commit('x',3);await p.until(()=>owner.text.context?.text==='xold');
+      for(const [key,field] of [['F2','*'],['F3',name]]){
+        p.press(key,{shiftKey:key==='F3'});
+        await p.until(()=>owner.text.context?.text===field||p.text.inputActive);
+        assert.equal(owner.text.context?.text,field,p.rows().join('\n'));
+        p.press('Escape');await p.until(()=>owner.text.context?.text==='xold'&&p.rows()[24]?.includes('deep.md'));
+      }
+      assert.equal(new TextDecoder().decode(readFixture(p,name)),'old');
+      p.machine.interrupt();await p.until(()=>p.text.inputActive&&owner.selection===0);await p.type('abort');
+    } finally {p.close();}
+  });
+  await check('compiled EDIT named launch refuses invalid paths before entry and restores caller', async () => {
+    const p = prompt(), owner = p.text.consoleInput;
+    const ready = () => p.text.inputActive && owner.selection === 0;
+    try {
+      await p.until(ready);
+      await p.type('(cd "/tmp")');
+      const bytes = new TextEncoder().encode('# Title\na *b* `d` [x](y)\n```\n# nested\n');
+      writeFixture(p, '/tmp/A file.MD', bytes);
+      writeFixture(p, '/home/Title.markdown', bytes);
+      writeFixture(p, '/tmp/bad', Uint8Array.of(0xff));
+      writeFixture(p, '/tmp/large', new Uint8Array(262148));
+      const home=p.vfs.resolve('/home').mount.provider._root;
+      home.readonly=true; home.children.get('Title.markdown').readonly=true;
+      assert.ok(p.vfs.open('/home/Title.markdown',OPEN.write)<0);
+      await p.type("(require 'console-ui)");
+      await p.type('(define saved-run ui-run!)');
+      await p.type('(define captured #f)');
+      await p.type('(set! ui-run! (lambda (app) (set! captured app) (saved-run app)))');
+      await p.type('(define before-files (directory-list "/tmp"))');
+      for (const [i,arg] of ['"a" "b"','1','""','"/dev/null"','"/home"','"bad"','"large"','"missing.md"'].entries()) {
+        await p.type(`(guard (e (#t "REFUSED-${i}")) (edit ${arg}) #f)`);
+        assert.ok(p.rows().includes(`"REFUSED-${i}"`),p.rows().join('\n'));
+        assert.equal(p.text.consoleScreenActive,false); assert.equal(owner.text.proxy,null);
+      }
+      await p.type('(and (not captured) (not (ui-current-application)) (equal? before-files (directory-list "/tmp")) (string=? (current-directory) "/tmp") "No changes")');
+      assert.ok(p.rows().includes('"No changes"'),p.rows().join('\n'));
+      assert.deepEqual(readFixture(p,'/tmp/bad'),Uint8Array.of(0xff));
+      assert.deepEqual(readFixture(p,'/tmp/large'),new Uint8Array(262148));
+      for (const path of ['./A file.MD','/tmp/A file.MD','~/Title.markdown']) {
+        const name=path.startsWith('~')?'/home/Title.markdown':'/tmp/A file.MD';
+        await p.type(`(edit "${path}")`,false);
+        await p.until(()=>ready() || (owner.text.context?.text===new TextDecoder().decode(bytes)&&p.rows()[24]?.includes(name)&&p.rows()[0]?.includes('File')));
+        assert.equal(owner.selection,2,p.rows().join('\n'));
+        // A replay/recovery repaint can expose the plain row between the
+        // background write and its syntax overlay, even after chrome appears.
+        await p.until(()=>p.text.getCellColor(0,1).bg.r===170 &&
+          p.text.getCellColor(0,3).fg.g===255 && p.text.getCellColor(0,4).fg.g===255);
+        const rgb=(x,y)=>{const {r,g,b}=p.text.getCellColor(x,y).fg;return [r,g,b];};
+        assert.deepEqual(rgb(1,1),[255,255,85]);
+        assert.deepEqual(rgb(2,2),[255,85,255]); assert.deepEqual(rgb(6,2),[85,255,85]);
+        assert.deepEqual(rgb(10,2),[85,255,255]); assert.deepEqual(rgb(0,3),[85,255,85]);
+        assert.deepEqual(rgb(0,4),[85,255,85]);
+        p.press('f',{altKey:true}); await p.until(()=>p.rows().some(row=>row.includes('Exit (Alt+X)')));
+        for (const [x,y] of [[3,2],[3,3],[3,4],[3,5],[8,6],[4,9]])
+          assert.deepEqual(rgb(x,y),[170,0,0],`File mnemonic ${x},${y}`);
+        assert.deepEqual(rgb(4,6),[0,0,0],'interior a of Save is not marked');
+        p.press('o'); await p.until(()=>p.rows().some(row=>row.includes('Folders'))&&owner.text.context?.text==='*');
+        assert.equal(owner.text.context?.text,'*');
+        p.press('Escape'); await p.until(()=>owner.text.context?.text===new TextDecoder().decode(bytes));
+        p.press('q',{ctrlKey:true}); await p.until(ready);
+        assert.ok(p.rows().includes('"/usr/util/edit"'));assert.equal(p.text.consoleScreenActive,false);
+        await p.type(`(and (= (length (%edit-documents captured)) 1) (not (ui-text-editor-dirty? (%edit-editor captured))) (let ((snap (vector-ref (%edit-document-info captured) 3))) (and (string=? (vector-ref snap 0) "${name}") (%editor-bytes=? (vector-ref snap 1) (vector-ref (editor-file-snapshot "${name}") 1)))) (string=? (current-directory) "/tmp") "Clean ${path}")`);
+        assert.ok(p.rows().includes(`"Clean ${path}"`),p.rows().join('\n'));
+        assert.deepEqual(readFixture(p,name),bytes);
+      }
+      await p.type('(edit "A file.MD")',false); await p.until(()=>owner.selection===2);
+      p.machine.interrupt(); await p.until(ready); await p.type('abort');
+      assert.equal(p.text.consoleScreenActive,false); assert.equal(owner.text.proxy,null);
+    } finally { p.close(); }
+  });
   await check('compiled quiet load and headless interactive refusal',async()=>{
-    const refused = await transcript(['(procedure? edit)', '(guard (e (#t #t)) (edit) #f)'], true);
-    assert.equal(refused, '> #t\n> #t\n> ', refused);
+    const refused = await transcript(['(procedure? edit)', '(guard (e (#t #t)) (edit) #f)', '(guard (e (#t #t)) (edit "/usr/util/edit/README.md") #f)'], true);
+    assert.equal(refused, '> #t\n> #t\n> #t\n> ', refused);
     const output=await transcript(['(load "/usr/util/edit/init.lisp")',
       '(and (procedure? edit-run!) (not (ui-current-application)))',
       '(load "/home/physical-context.lisp")',
