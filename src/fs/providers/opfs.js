@@ -27,6 +27,21 @@
 import { normalize } from '../path.js';
 import { OPEN, SEEK, STATUS } from '../status.js';
 
+/** @param {Iterable<{name:string}> | AsyncIterable<{name:string}>} entries */
+export async function boundedNames(entries) {
+  const names = new Set();
+  const encoder = new TextEncoder();
+  for await (const entry of entries) {
+    if (names.size === 256) throw new RangeError('picker listing exceeds 256 entries');
+    const name = entry.name;
+    if (typeof name !== 'string' || !name || name === '.' || name === '..' || names.has(name) ||
+        /[\x00-\x1f\x7f/\ud800-\udfff]/u.test(name) || encoder.encode(name).length > 255)
+      throw new TypeError('invalid picker name');
+    names.add(name);
+  }
+  return Array.from(names);
+}
+
 /** @typedef {import('../vfs.js').Provider} Provider */
 
 /**
@@ -189,6 +204,50 @@ export class OpfsProvider {
     this.#root = root;
     this.#locks = locks;
     this.#sync = sync;
+  }
+
+  // Keep only the most recent handle of each kind for a pending Replace.
+  /** @type {Map<string,{node:object,id:number}>} */
+  #pickerHandles = new Map();
+  #pickerId = 0;
+  /** @param {string} kind @param {object} node */
+  async #identity(kind, node) {
+    const prior = this.#pickerHandles.get(kind);
+    const entry = /** @type {{isSameEntry?:(other:object)=>Promise<boolean>}} */ (node);
+    if (prior && (prior.node === node || await entry.isSameEntry?.(prior.node))) return prior.id;
+    const id = ++this.#pickerId;
+    this.#pickerHandles.set(kind, {node,id});
+    return id;
+  }
+
+  /** @param {string} path @param {boolean} listing */
+  async picker(path, listing) {
+    let parent = this.#root;
+    const parts = path.split('/').filter(Boolean);
+    const name = listing ? undefined : parts.pop();
+    for (const part of parts) parent = await parent.getDirectoryHandle(part);
+    if (listing) {
+      const kinds = new Map();
+      async function* entries() {
+        let count = 0;
+        for await (const e of parent.values()) {
+          if (++count > 256) throw new RangeError('picker limit');
+          const kind = /** @type {{kind?:string}} */ (e).kind;
+          kinds.set(e.name, kind === 'directory' ? 'd' : kind === 'file' ? 'f' : 'x');
+          yield e;
+        }
+      }
+      return (await boundedNames(entries())).map(name => kinds.get(name) + name);
+    }
+    if (!name) return `d:${await this.#identity('dir', parent)}`;
+    try { return `d:${await this.#identity('dir', await parent.getDirectoryHandle(name))}`; }
+    catch (e) {
+      if (nameOf(e) === 'NotFoundError') return 'm';
+      if (nameOf(e) !== 'TypeMismatchError') throw e;
+    }
+    const handle = await parent.getFileHandle(name);
+    const file = await handle.getFile();
+    return `f:${await this.#identity('file',handle)}:${file.size}:${/** @type {{lastModified?:number}} */ (file).lastModified}`;
   }
 
   /** @returns {number} how many handles are open */

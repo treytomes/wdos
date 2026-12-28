@@ -64,7 +64,7 @@ program with pixel data can use it. Its transport is a staged upload like the
 tile map's 420–423: begin with the size and a provisional ID, bounded chunks,
 then commit or cancel; only commit publishes the image, and unwind cancels.
 Proposed operations 209–212, after F4's 200–208. Same F4 limits (4096 per
-axis, 4194304 pixels, the 64-image/32 MiB quota) and the same session-image
+axis, 4194304 pixels, the session bitmap count (default 64, see `bitmap-limit`) and 32 MiB quota) and the same session-image
 refusal.
 
 The chunk operation joins 421 and 429 in the larger payload bound, so a chunk

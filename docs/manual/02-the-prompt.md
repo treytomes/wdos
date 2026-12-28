@@ -368,6 +368,30 @@ rewriting the table. Other symbols can hold your own VM environment values.
 Interactive overrides last for the session; reboot reads the configuration
 file again. The JSON spelling is `"tab-width"` only.
 
+### Bitmap capacity
+
+Set the symbol key in an initializer or at the prompt. No special configuration
+file, permission dialog or restart is needed:
+
+```lisp
+(hash-table-set! *env* 'bitmap-limit 256)
+(bitmap-limit)
+```
+
+The table holds the **request**, initially 64. `(bitmap-limit)` returns the
+**effective limit**, not free slots: the lesser of the request and this Host’s
+maximum (normally 256). Only exact integers 1 through 256 are valid. A missing
+or invalid value, a string key alone, or a non-table environment selects 64
+before the cap, without rewriting the table. The 32 MiB backing budget is separate.
+
+Any executing Lisp can change this session-wide preference. It takes effect at
+the next allocation or query, even in the same form. Returning to the REPL does
+not undo it. Set it back to 64 or restore a previous value with `dynamic-wind`.
+A saved image carries the preference, not permission to exceed the receiving
+Host’s cap. Reboot starts fresh and runs the usual initialization. Direct file
+launch does not implicitly run a sibling `init.lisp`; put shared setup in a
+procedure called by the actual entry as well. See [Chapter 12](12-console-input-and-layers.md).
+
 ### Console position and colors
 
 For every signature, argument range and result, including program text layers,
@@ -659,7 +683,7 @@ Host key defaults to Right Ctrl; **Host+O** chooses/reconnects home and
 **Host+C** interrupts. Host chords are captured before program input and never
 become key/text events. Busy programs, application reads, debugger/continuation
 prompts and half-typed lines are not interrupted or injected into by Save.
-This saves a session image, not an editor document; no editor Save API exists.
+This saves a session image, not an editor document. In EDIT use **F3** to save a document.
 The [isolated Host Save walkthrough](05-images.md#isolated-host-save-check)
 uses a separate memory-home compiled console and a custom prompt. Never test
 Restore in your working session. OS/browser-reserved chords and blocked

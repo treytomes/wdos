@@ -49,6 +49,8 @@ async function main() {
   // The app's own config, which the page fetches for the name and version its
   // boot header prints.
   await cp(join(root, 'package.json'), join(dist, 'package.json'));
+  await cp(join(root, 'LICENSE'), join(dist, 'LICENSE'));
+  await cp(join(root, 'LICENSES'), join(dist, 'LICENSES'), { recursive: true });
   await cp(join(root, 'src'), join(dist, 'src'), { recursive: true });
 // The cog-lisp prompt's own Lisp files, which `?kernel=cog` fetches.
   await cp(join(root, 'lib'), join(dist, 'lib'), { recursive: true });

@@ -59,7 +59,7 @@ try {
     files, fingerprint: sha256(JSON.stringify(files)) };
   await fs.writeFile(join(copied, 'toolchain.json'), JSON.stringify(manifest, null, 2));
   readToolchain(copied);
-  const sources = ['dev/nlp/run-eliza-tests.mjs'];
+  const sources = [];
   async function gather(directory, depth = 0) {
     if (depth > 16) throw new Error('ELIZA source depth exceeds 16');
     if (++sourceDirectories > 256) throw new Error('ELIZA source directory count exceeds 256');
@@ -68,13 +68,13 @@ try {
       const name = directory + '/' + entry.name;
       if (entry.isSymbolicLink()) throw new Error('ELIZA acceptance input symlinks are refused');
       if (entry.isDirectory()) await gather(name, depth + 1);
-      else if (/\.(?:mjs|lisp|md|json|txt|tsv|html)$/.test(name)) {
+      else if (/\.(?:mjs|js|lisp|md|json|txt|tsv|html)$/.test(name)) {
         sources.push(name);
         if (sources.length > 256) throw new Error('ELIZA acceptance sources exceed 256 files');
       }
     }
   }
-  for (const directory of ['dev/nlp/eliza', 'nlp/eliza', 'nlp/vader']) await gather(directory);
+  for (const directory of ['tests/eliza', 'docs/eliza', 'nlp/eliza', 'nlp/vader']) await gather(directory);
   if (sources.length > 256) throw new Error('ELIZA acceptance sources exceed 256 files');
   const expectedSources = await sourceHashes({ workspace: source }, { files: sources });
   const bridge = diskBridge(source);
@@ -88,7 +88,7 @@ try {
       ordered(expectedSources) !== ordered(await sourceHashes({ workspace: source }, { files: sources })))
     throw new Error('ELIZA inputs moved during copy; no experiment started');
   const project = normalizeProject({ format: 1, runtimeRoot: copied, testSuites: [{
-    name: 'ELIZA full host acceptance — stable runtime/source', runner: 'dev/nlp/run-eliza-tests.mjs',
+    name: 'ELIZA full host acceptance — stable runtime/source', runner: 'tests/eliza/run-eliza-tests.mjs',
     vm: 'mixed', timeoutMs: 1800000, files: sources,
   }] }, sourceCopy);
   await fs.writeFile(join(stage, 'inputs.json'), JSON.stringify({ originalSource: source, source: sourceCopy,

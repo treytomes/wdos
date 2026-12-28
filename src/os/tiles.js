@@ -58,7 +58,7 @@ export class Tiles {
   /** Complete packet/source preflight, no canvas allocation.
    * @param {number} target ID @param {number} op operation @param {Uint8Array} bytes payload
    * @param {TileDisplay|null} display current layer @returns {()=>void} effect */
-  prepare(target, op, bytes, display) {
+  prepare(target, op, bytes, display, limit = 64) {
     const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
     /** @param {number} n length */ const size = n => { if (bytes.length !== n) throw new Error('invalid tile packet'); };
     /** @param {number} at offset */ const bool = at => {
@@ -92,7 +92,7 @@ export class Tiles {
           .forEach((n,i)=>v.setUint32(i*4,n,true));
       };
     }
-    if (op === TILE.compose) return this.compose(target,bytes);
+    if (op === TILE.compose) return this.compose(target,bytes,limit);
     if (!display) throw new Error('not a tile display');
     if (op === TILE.attach) {
       size(4); const id = v.getUint32(0,true), entry = id === 0 ? null : this.get(id);
@@ -221,11 +221,11 @@ export class Tiles {
   }
   /** Narrow CPU-only composition: final plane is fresh, generic F7 displays are not exposed.
    * @param {number} target sentinel @param {Uint8Array} bytes payload @returns {()=>void} effect */
-  compose(target, bytes) {
+  compose(target, bytes, limit = 64) {
     const v = new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
     if (target !== 1 || bytes.length < 16 || v.getUint32(12,true) !== 0) throw new Error('invalid composition');
     const width = v.getUint32(0,true), height = v.getUint32(4,true), count = v.getUint32(8,true);
-    this.bitmaps.room(width,height);
+    this.bitmaps.room(width,height,limit);
     if (count > 64 || bytes.length !== 16+count*36) throw new Error('composition part limit');
     /** @type {{image:ReturnType<import('./bitmap.js').Bitmaps['get']>,p:number[]}[]} */ const parts = [];
     for (let i = 0; i < count; i++) {
@@ -239,7 +239,7 @@ export class Tiles {
       const buffer = new PixelDisplay({createCanvas:()=>null});
       buffer.layout(/** @type {import('../display/page.js').PageLike} */ ({width,height}));
       for (const {image,p} of parts) buffer.drawImage(image,p[0] ?? 0,p[1] ?? 0,p[2],p[3],p[4],p[5],p[6],p[7]);
-      v.setUint32(12,this.bitmaps.add({width,height,data:buffer._data}),true);
+      v.setUint32(12,this.bitmaps.add({width,height,data:buffer._data},limit),true);
     };
   }
 }

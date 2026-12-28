@@ -17,7 +17,7 @@ await check('utility inventory and page/offline/site/editor packaging include al
   const expected = ['init.lisp', 'bfxr-core.lisp', 'sfx.lisp', 'README.md',
     ...readdirSync(new URL('../usr/util/bfxr/support/', import.meta.url)).map(name => 'support/' + name)]
     .map(name => 'usr/util/bfxr/' + name).sort();
-  assert.deepEqual([...COG_UTILITIES].sort(), expected);
+  assert.deepEqual(COG_UTILITIES.filter(file => file.startsWith('usr/util/bfxr/')).sort(), expected);
   const worker = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   for (const file of COG_UTILITIES) {
     assert.equal(utilityPath(file), '/' + file);
@@ -43,6 +43,20 @@ await check('headless CLI can test the packaged model without a game/common home
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`${vm} standard Bfxr waveform inventory renders every seed-42 selection without playback`, async () => {
+    // Do not derive expectations from the supported list: a missing wave would silently skip itself.
+    const waves = 'triangle sine square saw breaker tan whistle white voice bitnoise rasp fmsyn'.split(' ');
+    let calls = 0;
+    const output = await typeLines([
+      `(require "${path}/init.lisp")`,
+      `(and (equal? bfxr-wave-names '(${waves.join(' ')})) (equal? bfxr-supported-waves bfxr-wave-names))`,
+      ...waves.map(wave => `(let ((state (bfxr-select-wave (bfxr-new-state 42) '${wave}))) (and (eq? (bfxr-value state 'waveform) '${wave}) (= (vector-ref state 3) 0.02) (vector-ref state 4) (null? (vector-ref state 5)) (audio-clip? (bfxr-render-clip state))))`),
+    ], { compiled, boot: true, lib: true, audio: () => { calls++; throw new Error('unexpected playback'); } });
+    assert.equal(calls, 0);
+    assert.doesNotMatch(output, /error:|#f/u);
+    assert.equal(output.match(/#t\n/gu)?.length, waves.length + 1, output);
+  });
+
   await check(`${vm} Bfxr regression suite uses only packaged utility and standard libraries`, async () => {
     let backendCalls = 0;
     const text = await typeLines(['(load "/home/test.lisp")',

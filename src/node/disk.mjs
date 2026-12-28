@@ -163,7 +163,19 @@ export function diskBridge(root, { writable = false } = {}) {
     safeExtraction: true,
     async stat(/** @type {string} */ name) {
       const value = await fs.stat(await checked(name));
-      return { kind: value.isDirectory() ? 'dir' : value.isFile() ? 'file' : 'other', size: value.size, readonly: !writable };
+      return { kind: value.isDirectory() ? 'dir' : value.isFile() ? 'file' : 'other', size: value.size, readonly: !writable, identity: `${value.dev}:${value.ino}:${value.ctimeMs}` };
+    },
+    async pickerList(/** @type {string} */ name) {
+        const entries = [];
+        // Node supports raw names; the opendir type only lists string encodings.
+        const options = { bufferSize: 1, encoding: /** @type {BufferEncoding} */ ('buffer') };
+        const decoder = new TextDecoder('utf8', { fatal: true, ignoreBOM: true });
+        for await (const entry of await fs.opendir(await checked(name), options)) {
+          if (entries.length === 256) throw new RangeError('too many entries');
+          if (!Buffer.isBuffer(entry.name)) throw new TypeError('expected a raw name');
+          entries.push({ name: decoder.decode(entry.name), kind: entry.isDirectory() ? 'dir' : entry.isFile() ? 'file' : 'other' });
+        }
+        return entries;
     },
     async list(/** @type {string} */ name) {
       const entries = await fs.readdir(await checked(name), { withFileTypes: true });

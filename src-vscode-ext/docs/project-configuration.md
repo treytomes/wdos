@@ -16,7 +16,7 @@ or VS Code settings.
     { "name": "ELIZA", "entry": "nlp/eliza", "profile": "interactive" },
     { "name": "Finite test", "entry": "nlp/eliza/example.lisp", "profile": "clean-test" }
   ],
-  "testRunners": ["dev/nlp/run-eliza-tests.mjs"],
+  "testRunners": ["tests/eliza/run-eliza-tests.mjs"],
   "inventory": {
     "code": ["**/*.lisp"],
     "fixtures": ["**/tests/**", "**/*fixtures*"],

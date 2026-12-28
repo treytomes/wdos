@@ -12,6 +12,7 @@
  * without colliding.
  */
 
+import { MemoryProvider, objectId } from './providers/memory.js';
 import { expandHome, normalize } from './path.js';
 import { OPEN, STATUS } from './status.js';
 import { ConsoleProvider, DEVICES } from './providers/console.js';
@@ -31,6 +32,7 @@ import { ToastProvider } from './providers/toast.js';
  * number or the promise of one and never a half-registered handle.
  *
  * @typedef {object} Provider
+ * @property {(path:string, listing:boolean) => string|string[]|Promise<string|string[]>} [picker] private metadata, no content reads
  * @property {(path: string, flags: number) => number | Promise<number>} open
  * @property {(handle: number) => number | Promise<number>} close
  * @property {(handle: number, buffer: Uint8Array) => number | Promise<number>} read
@@ -308,6 +310,41 @@ export class Vfs {
 
     let { mount } = found.resolution;
     const { path: providerPath } = found.resolution;
+    if (flags === 16385 || flags === 32769) {
+      const listing = flags === 32769, original = mount;
+      /** @param {string|string[]} result */
+      const snapshot = result => {
+        if (this.resolve(path)?.mount !== original) return STATUS.invalid;
+        let text;
+        if (listing) {
+          if (!Array.isArray(result) || result.length > 256) return STATUS.invalid;
+          const seen = new Set();
+          const rows = [];
+          for (const entry of result) {
+            const name = entry.slice(1);
+            if (!/^[dfx]/u.test(entry) || !name || seen.has(name) || name === '.' || name === '..' ||
+                /[\x00-\x1f\x7f/\ud800-\udfff]/u.test(name) || new TextEncoder().encode(name).length > 255) return STATUS.invalid;
+            seen.add(name);
+            const child = this.resolve(`${path}/${name}`)?.mount;
+            rows.push(child && child !== original ? (child.provider.picker ? 'd' : 'x') + name : entry);
+          }
+          text = rows.join('\n');
+        } else {
+          if (typeof result !== 'string' || !/^(?:[mx]|[df]:[^\n]{1,256})$/u.test(result)) return STATUS.invalid;
+          text = result + ':' + objectId(original);
+        }
+        // Issue a read-only descriptor for copied metadata, never for the underlying file.
+        const provider = new MemoryProvider();
+        const fd = provider.open('/metadata', OPEN.create | OPEN.write);
+        provider.write(fd, new TextEncoder().encode(text)); provider.close(fd);
+        return this._adopt({ path: original.path, provider }, provider.open('/metadata'), OPEN.read, false);
+      };
+      try {
+        if (!original.provider.picker) return listing ? STATUS.invalid : snapshot('x');
+        const answer = original.provider.picker(providerPath, listing);
+        return answer instanceof Promise ? answer.then(snapshot).catch(() => STATUS.invalid) : snapshot(answer);
+      } catch { return STATUS.invalid; }
+    }
     const permission = this.mutationStatus(path, 'write');
     if ((flags & (OPEN.write | OPEN.create | OPEN.truncate)) !== 0 && permission !== STATUS.ok) return permission;
     if (this._consoleClear !== null && mount.provider instanceof ConsoleProvider) {

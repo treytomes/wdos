@@ -13,6 +13,16 @@ import { normalize } from '../path.js';
 import { OPEN, SEEK, STATUS } from '../status.js';
 import { extendBytes } from '../byte-storage.js';
 
+/** @type {WeakMap<object,number>} */
+const ids = new WeakMap();
+let nextId = 1;
+/** @param {object} value transient identity, never authority */
+export function objectId(value) {
+  let id = ids.get(value);
+  if (id === undefined) { id = nextId++; ids.set(value, id); }
+  return id;
+}
+
 /**
  * A directory node: names children in insertion order, which is the order
  * `scan` walks them. `names` is the key array `scan` walks, built on first use
@@ -140,6 +150,14 @@ export class MemoryProvider {
   }
   /** Plain entries, no symlink operations; callers must reserve a fresh tree. */
   get safeExtraction() { return true; }
+
+  /** @param {string} path @param {boolean} listing */
+  picker(path, listing) {
+    const node = nodeAt(this._root, path);
+    if (!listing) return !node ? 'm' : node.kind === 'directory' ? `d:${objectId(node)}` : `f:${objectId(node)}:${node.modified}:${node.data.length}`;
+    if (node?.kind !== 'directory' || node.children.size > 256) throw new Error('not a bounded directory');
+    return Array.from(node.children, ([name,child]) => (child.kind === 'directory' ? 'd' : 'f') + name);
+  }
 
   /**
    * Open a path, optionally creating or truncating a file.

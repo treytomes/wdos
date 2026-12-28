@@ -19,6 +19,8 @@ const documentSuite = readFileSync(new URL('../tests/console-ui/editor-document.
 const bufferSuite = readFileSync(new URL('../tests/console-ui/editor-buffer.lisp', import.meta.url), 'utf8');
 const largeSuite = readFileSync(new URL('../tests/console-ui/editor-large.lisp', import.meta.url), 'utf8');
 const finishingSuite = readFileSync(new URL('../tests/console-ui/editor-finishing.lisp', import.meta.url), 'utf8');
+const finishingHelpers = readFileSync(new URL('../tests/console-ui/editor-finishing-helpers.lisp', import.meta.url), 'utf8');
+const finishingLarge = readFileSync(new URL('../tests/console-ui/editor-finishing-large.lisp', import.meta.url), 'utf8');
 const menuChromeSuite = readFileSync(new URL('../tests/console-ui/menu-chrome.lisp', import.meta.url), 'utf8');
 group('console-ui standard library');
 await check('editor-file import is quiet, shipped offline and never creates a backup or device operation',async()=>{
@@ -77,17 +79,24 @@ for (const compiled of [false, true]) {
     assert.doesNotMatch(text, /error:|FAIL/u);
     assert.ok(text.endsWith('#t\n> '), text);
   });
-  await check(`${vm} menu chrome emits final labels without transient blanks`,async()=>{
+  await check(`${vm} menu chrome emits final labels without transient blanks and scopes active mnemonics`,async()=>{
     const text=await typeLines(['(load "/home/menu-chrome-tests.lisp")','(define result (run-tests/report))',
       '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
       {compiled,boot:true,lib:true,files:{'/home/menu-chrome-tests.lisp':menuChromeSuite}});
     assert.doesNotMatch(text,/error:|FAIL/u);assert.ok(text.endsWith('#t\n> '),text);
   });
   await check(`${vm} editor finishing search, scrollbars, status and cached syntax`,async()=>{
-    const text=await typeLines(['(load "/home/finishing-tests.lisp")','(define result (run-tests/report))',
-      '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
-      {compiled,boot:true,lib:true,files:{'/home/finishing-tests.lisp':finishingSuite}});
-    assert.doesNotMatch(text,/error:|FAIL/u);assert.ok(text.endsWith('#t\n> '),text);
+    // Each reference datum has a five-second budget. The large case owns a fresh editor.
+    // Keep the compiled workload together and preserve assertion order in both VMs.
+    const batches = compiled ? [finishingSuite + finishingLarge] : [finishingSuite, finishingLarge];
+    for (const batch of batches) {
+      const text = await typeLines(['(load "/home/finishing-tests.lisp")', '(define result (run-tests/report))',
+        '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      { compiled, boot: true, lib: true, files: { '/home/finishing-tests.lisp':
+        "(require 'console-ui)\n(require 'test)\n" + finishingHelpers + batch } });
+      assert.doesNotMatch(text, /error:|FAIL/u);
+      assert.ok(text.endsWith('#t\n> '), text);
+    }
   });
   await check(`${vm} editor finishing dialogs search/replace and guarded target changes`,async()=>{
     const text=await typeLines([
@@ -275,8 +284,9 @@ for (const compiled of [false, true]) {
   });
   await check(`${vm} console-ui procedure documentation matches the authority`, async () => {
     const source = readFileSync(new URL('../lib/documentation.lisp', import.meta.url), 'utf8');
-    const entries = [...source.matchAll(/\((ui-[^ ]+) "The system" procedure "([^"]*)"\s+"(Requires console-ui\.[^"]*)"\)/gu)];
+    const entries = [...source.matchAll(/\((ui-[^ ]+) "The system" procedure "([^"]*)"\s+"((?:Requires console-ui\.|After \(require 'console-ui\),)[^"]*)"\)/gu)];
     assert.equal(entries.length, 115);
+    assert.ok(entries.some(m => m[1] === 'ui-menu-item' && m[2] === '(ui-menu-item id label kind value enabled? [mnemonic])'));
     const text = await typeLines(["(require 'console-ui)", ...entries.map(m =>
       `(equal? (documentation '${m[1]}) ${JSON.stringify(`${m[2]}\n${m[3]}`)})`)],
     { compiled, boot: true, lib: true });

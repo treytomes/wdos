@@ -1,7 +1,10 @@
 [package]
 name = "wdos-desktop"
-version = "0.1.0"
-description = "Desktop shell for the wdos virtual OS"
+version = "0.1.2"
+description = "A Lisp-powered virtual operating environment with an interactive console and EDIT"
+license = "MIT"
+homepage = "https://github.com/treytomes/wdos"
+authors = ["Trey Tomes"]
 edition = "2021"
 
 [lib]

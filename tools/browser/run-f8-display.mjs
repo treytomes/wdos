@@ -1,4 +1,6 @@
 /** Isolated Linux CDP run. Explicit executable, never a personal profile/window. */
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -11,7 +13,7 @@ if(at<0||!executable)throw new Error('Use --browser /absolute/path/to/actual/bro
 const version=spawnSync(executable,['--version'],{encoding:'utf8'}).stdout.trim();
 const root=fileURLToPath(new URL('../..',import.meta.url)).replace(/\/$/u,'');
 const server=await startDevServer({dir:root,port:0});
-const profile=mkdtempSync('/tmp/opencode/f8-browser-');
+const profile=mkdtempSync(join(tmpdir(), 'f8-browser-'));
 const child=spawn(executable,['--headless=new','--disable-gpu','--no-first-run',
   '--disable-background-networking','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',
   `--user-data-dir=${profile}`,'about:blank'],{stdio:['ignore','ignore','pipe']});
@@ -67,7 +69,7 @@ try {
   await call('Page.navigate',{url:`${server.url}/tools/browser/f8-display.html`});
   await until('globalThis.f8Display?.snapshot().ready');
   const evidence={version,executable,protocol:await call('Browser.getVersion'),url:server.url,
-    profile:'fresh /tmp/opencode/f8-browser-*; removed on exit',observations:/** @type {any[]} */([])};
+    profile:'fresh system temporary f8-browser-*; removed on exit',observations:/** @type {any[]} */([])};
   /** @param {string} source trusted bounded Lisp line */
   const command=async source=>evaluate(`f8Display.command(${JSON.stringify(source)})`);
   await command('(load "/usr/examples/display-demo.lisp")');

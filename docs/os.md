@@ -133,7 +133,7 @@ worker calls them for `image_files` (18) and `image_apply` (19), in pieces
 (docs/runtime.md, "The files a session wrote"). A kernel that stages a section
 in its own memory makes the same two calls through `syscall`.
 
-## The syscall ABI, version 25
+## The syscall ABI, version 26
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 Compiled cog-lisp imports this one function for every effect, with its fourth
@@ -171,12 +171,16 @@ argument carrying the capacity for `scan` or the buffer length for `control`.
 | 31 | `graphics` | `request`, `address`, `length` | `0` for mutations/barriers, reply length for queries, or a negative status; [layer/text/pixel packets](display.md#lisp-layers-implemented-f2f3-core) |
 
 ABI 24 added general keyboard/resize/recovery operations as terminal requests
-27–30 **inside syscall 27**, not new syscalls. ABI 25 adds explicitly selected
-text/composition/edit/replacement events (supported kind mask 499; default 19),
-candidate caret request 32 and revision-tagged context request 33. Terminal
-request 31 remains reserved for the proposed G3 geometry operation; it is
-unrelated to graphics syscall 31. See [input.md](input.md).
-There is no implemented sound device or audio syscall in this ABI.
+27–30 **inside syscall 27**, not new syscalls. ABI 25 added opt-in text,
+composition, edit and replacement events, candidate caret request 32 and
+revision-tagged context request 33. ABI 26 includes pointer and wheel events:
+the supported mask is 511 and the default general mask is 31. Explicit
+`(key resize)` still selects 19, including mandatory recovery. Terminal request
+31 (`positionToConsoleCell`) converts a drawable position to a console cell;
+it is distinct from graphics syscall 31. See [input.md](input.md).
+
+The [sound device](audio.md) at `/dev/snd` uses file operations and provider
+controls, not a dedicated audio syscall. A playback backend may be unavailable.
 
 The file calls use a restricted filesystem view: only `/home`, `/tmp` and
 mounted `/mnt/host` contents are editable, device I/O remains available, and

@@ -11,6 +11,7 @@
  * (`src/wasm/repl-worker-kernel.js`), its machine in a worker.
  */
 
+import { bitmapMaximum } from './bitmap.js';
 import { createRoot } from '../fs/root.js';
 import { boot as defaultBoot, tick as defaultTick, KERNEL } from './kernel.js';
 import { Host } from './host.js';
@@ -55,6 +56,7 @@ const DEFAULT_KERNEL = { name: KERNEL.name, boot: defaultBoot, tick: defaultTick
 export class Machine {
   /**
    * @param {object} options how the machine is wired up
+   * @param {number} [options.maxBitmapEntries] immutable per-Host maximum, default 256
    * @param {import('./host.js').Terminal} options.terminal where the kernel prints
    * @param {import('./host.js').Screen | null} [options.screen] the grid a painting kernel presents through
    * @param {Pick<import('../display/page.js').PageLike, 'width' | 'height'> | null} [options.page] live CSS-pixel surface
@@ -64,14 +66,16 @@ export class Machine {
    * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem this machine's file handles belong to; a fresh root tree by default
    * @throws {TypeError} when no terminal is supplied
    */
-  constructor({ terminal, memory = new Memory(), kernel = DEFAULT_KERNEL, screen = null, page = null, now, vfs = null }) {
+  constructor(options) {
+    const maxBitmapEntries = bitmapMaximum(options);
+    const { terminal, memory = new Memory(), kernel = DEFAULT_KERNEL, screen = null, page = null, now, vfs = null } = options;
     this._memory = memory;
     this._kernel = kernel;
     // A machine without a filesystem handed to it gets its own: a memory tree at
     // `/` and its console at `/dev`, so a kernel that wants files has them and
     // printing to the console is a write to a descriptor like any other.
     const filesystem = vfs ?? createRoot({ sink: (bytes) => this._host.printCells(bytes) });
-    this._host = new Host({ memory, terminal, screen, page, now, vfs: filesystem });
+    this._host = new Host({ maxBitmapEntries, memory, terminal, screen, page, now, vfs: filesystem });
     /** @type {MachineStatus} */
     this._status = 'off';
     this._ticks = 0;
@@ -158,6 +162,7 @@ export class Machine {
  * Build a machine without booting it.
  *
  * @param {object} options how the machine is wired up, as `Machine` takes them
+ * @param {number} [options.maxBitmapEntries] immutable per-Host maximum, default 256
  * @param {import('./host.js').Terminal} options.terminal where the kernel prints
  * @param {import('./host.js').Screen | null} [options.screen] the grid a painting kernel presents through
  * @param {Pick<import('../display/page.js').PageLike, 'width' | 'height'> | null} [options.page] live CSS-pixel surface
@@ -167,6 +172,8 @@ export class Machine {
  * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem this machine's file handles belong to; a fresh root tree by default
  * @returns {Machine} the machine, still `off`
  */
-export function createMachine({ terminal, screen, page, memory, kernel, now, vfs }) {
-  return new Machine({ terminal, screen, page, memory, kernel, now, vfs });
+export function createMachine(options) {
+  const maxBitmapEntries = bitmapMaximum(options);
+  const { terminal, screen, page, memory, kernel, now, vfs } = options;
+  return new Machine({ maxBitmapEntries, terminal, screen, page, memory, kernel, now, vfs });
 }

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Additional approval checkpoints, not proof of spec acceptance or a sandbox.
+  // Broad existing/global/agent/saved approvals can affect prompting: test live.
+  "permissions": [
+    { "action": "shell", "resource": "gh issue create *", "effect": "ask" },
+    { "action": "shell", "resource": "gh issue edit *", "effect": "ask" },
+    { "action": "shell", "resource": "gh issue comment *", "effect": "ask" },
+    { "action": "shell", "resource": "gh issue close *", "effect": "ask" },
+    { "action": "shell", "resource": "gh issue reopen *", "effect": "ask" },
+    { "action": "shell", "resource": "gh label *", "effect": "ask" },
+    { "action": "shell", "resource": "gh pr create *", "effect": "ask" },
+    { "action": "shell", "resource": "gh pr edit *", "effect": "ask" },
+    { "action": "shell", "resource": "gh pr merge *", "effect": "ask" },
+    { "action": "shell", "resource": "gh release *", "effect": "ask" },
+    { "action": "shell", "resource": "gh api *", "effect": "ask" },
+    { "action": "shell", "resource": "gh -R *", "effect": "ask" },
+    { "action": "shell", "resource": "gh --repo *", "effect": "ask" },
+    { "action": "shell", "resource": "git commit *", "effect": "ask" },
+    { "action": "shell", "resource": "git push *", "effect": "ask" },
+    { "action": "shell", "resource": "git tag *", "effect": "ask" },
+    { "action": "shell", "resource": "git -C *", "effect": "ask" },
+    { "action": "shell", "resource": "git -c *", "effect": "ask" }
+  ]
+}

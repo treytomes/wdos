@@ -38,8 +38,9 @@ import { extendBytes } from '../byte-storage.js';
  * read as a file.
  *
  * @typedef {object} HostBridge
- * @property {(path: string) => Promise<{ name?: string, kind: string, size?: number, readonly?: boolean }>} stat
+ * @property {(path: string, picker?:boolean) => Promise<{ name?: string, kind: string, size?: number, readonly?: boolean, identity?:string, modified_ms?:number }>} stat
  * @property {(path: string) => Promise<{ name: string, kind: string }[]>} list
+ * @property {(path:string) => Promise<{name:string,kind:string}[]>} [pickerList] bounded at source, refuse on entry 257
  * @property {(path: string) => Promise<Uint8Array>} read
  * @property {(path: string, bytes: Uint8Array) => Promise<void>} write
  * @property {(path: string) => Promise<void>} mkdir
@@ -176,6 +177,27 @@ export class HostProvider {
   get openHandles() {
     return this.#handles.size;
   }
+  /** @param {string} path @param {boolean} listing */
+  async picker(path, listing) {
+    const target = relative(path);
+    if (listing) {
+      if (!this.#bridge.pickerList) throw new Error('bounded listing unavailable');
+      const entries = await this.#bridge.pickerList(target);
+      if (entries.length > 256) throw new RangeError('picker limit');
+      return entries.map(({name,kind}) => (kind === 'dir' ? 'd' : kind === 'file' ? 'f' : 'x') + name);
+    }
+    try {
+      const s = await this.#bridge.stat(target, true);
+      if (s.kind === 'dir') return `d:${s.identity || '?'}`;
+      return s.kind === 'file' ? `f:${s.identity || '?'}:${s.size}:${s.modified_ms}` : 'x';
+    } catch (error) {
+      const failure = /** @type {{kind?: string,code?:string}} */ (error ?? {});
+      if (failure.kind === 'not-found' || failure.code === 'ENOENT') return 'm';
+      if (failure.kind === 'outside' || failure.kind === 'unavailable') return 'x';
+      throw error;
+    }
+  }
+
   /** Unknown/custom bridges are not attested automatically. */
   get safeExtraction() { return this.#bridge.safeExtraction === true; }
 

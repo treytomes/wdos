@@ -5,6 +5,21 @@ import { resolve } from 'node:path';
 import { Runtime, compilerCheck, expand, analyzeSnapshot, diskBridge, inside } from '../src/runtime.mjs';
 import { temporaryDirectory } from './fixtures.mjs';
 
+test('packaged EDIT definitions resolve in the actual text host without a workspace or personal init', async () => {
+  const runtime = new Runtime();
+  try {
+    await runtime.boot();
+    await runtime.evaluate('(define (edit) 42) (define original-edit edit)');
+    const loaded = await runtime.evaluate('(load "/usr/util/edit/init.lisp")', 120000);
+    assert.equal(loaded.suspended, false);
+    assert.doesNotMatch(loaded.output, /error:/u);
+    const result = await runtime.evaluate('(and (procedure? edit-run!) (eq? original-edit edit) (= (edit) 42) (not (ui-current-application)))');
+    assert.match(result.output, /#t/u);
+    const refused = await runtime.evaluate('(guard (e (#t #t)) (call-with-output-file "/usr/util/edit/init.lisp" (lambda (p) (display "wrong" p))) #f)');
+    assert.match(refused.output, /#t/u);
+  } finally { await runtime.close(); }
+});
+
 test('compiled runtime persists definitions, returns exact values and supports console/frame calls', async () => {
   const runtime = new Runtime();
   try {

@@ -1,4 +1,5 @@
 /** Actual compiled CLI subprocess regressions; output is compared as bytes. */
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile, mkdir, symlink, readFile, rm, chmod, stat } from 'node:fs/promises';
@@ -10,7 +11,7 @@ import { diskBridge, ScopedHostProvider, MAX_BYTES } from '../src/node/disk.mjs'
 import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
 import { check, group, report } from './paces-fixtures.mjs';
 const cli = resolve('bin/wdos.mjs');
-const folder = await mkdtemp('/tmp/opencode/wdos-cli-');
+const folder = await mkdtemp(join(tmpdir(), 'wdos-cli-'));
 /** @param {string[]} args @param {Buffer | string} [input] @param {boolean} [executable] */
 function child(args, input = '', executable = false) {
   return new Promise((done, reject) => {
@@ -52,6 +53,13 @@ function unreadPipes(args, { stdout = false, stderr = false, signal } = {}) {
 }
 group('compiled CLI');
 try {
+  await check('bitmap-limit: fresh CLI script receives 64 and applies a session request', async () => {
+    const result = await child([await source(`(write (list (hash-table-ref *env* 'bitmap-limit) (bitmap-limit)))
+      (hash-table-set! *env* 'bitmap-limit 256)
+      (write (bitmap-limit))`)]);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(result.stdout.toString(), '(64 64)256');
+  });
   await check('package executable and checkout invocation emit only exact UTF-8 program bytes', async () => {
     const text = '> error: "/home/main.lisp"\t\r\nλ😀é\0\fno newline';
     const file = await source('(display "> error: \\"/home/main.lisp\\"\\t\\r\\nλ😀é\\0\\xC;no newline") 42');
@@ -269,7 +277,30 @@ try {
     assert.equal(result.exit, 0, result.errors);
     assert.deepEqual(result.output, bytes);
   });
-  await check('broken output pipes and native traps fail plainly; caught conditions unwind cleanup', async () => {
+  // Separate engine traps from the runtime's default heap-backed frame guard.
+  const nativeTrap = /^wdos: Maximum call stack size exceeded$/iu;
+  const frameGuard = /^stack overflow$/iu;
+  await check('overflow diagnostics reject worker heap exhaustion', () => {
+    const exhausted = 'wdos: Worker terminated due to reaching memory limit: JS heap out of memory';
+    assert.doesNotMatch(exhausted, nativeTrap);
+    assert.doesNotMatch(exhausted, frameGuard);
+    assert.doesNotMatch('stack overflow', nativeTrap);
+    assert.doesNotMatch('wdos: Maximum call stack size exceeded', frameGuard);
+  });
+  for (const [label, program, expected] of /** @type {const} */ ([
+    ['native stack trap through eval', "(define (ev n) (if (= n 0) 0 (+ 1 (eval (list 'ev (- n 1)))))) (ev 100000)", nativeTrap],
+    ['default heap-backed recursion guard', '(define (overflow x) (+ 1 (overflow (+ x 1)))) (overflow 0)', frameGuard],
+  ])) {
+    await check(`overflow diagnostics: ${label}`, async () => {
+      const trapped = await child([await source(program)]);
+      const diagnostic = trapped.stderr.toString().trim();
+      assert.equal(trapped.signal, null, diagnostic);
+      assert.equal(trapped.status, 1, diagnostic);
+      assert.match(diagnostic, expected);
+      assert.doesNotMatch(trapped.stdout.toString(), /restarts:|> /);
+    });
+  }
+  await check('broken output pipes fail plainly; caught conditions unwind cleanup', async () => {
     const file = await source('(let loop ((n 1000)) (unless (= n 0) (display (make-string 3000 #\\x)) (loop (- n 1))))');
     const broken = await new Promise((done, reject) => {
       const process = spawn(globalThis.process.execPath, [cli, file], { timeout: 5000, killSignal: 'SIGKILL' });
@@ -282,10 +313,6 @@ try {
     });
     assert.equal(broken.exit, 1, broken.errors);
     assert.match(broken.errors, /EPIPE|pipe/i);
-    const trapped = await child([await source('(define (overflow x) (+ 1 (overflow (+ x 1)))) (overflow 0)')]);
-    assert.equal(trapped.status, 1);
-    assert.match(trapped.stderr.toString(), /stack|call/i);
-    assert.doesNotMatch(trapped.stdout.toString(), /restarts:|> /);
     const cleaned = await child([await source('(guard (e (#t (display "caught"))) (dynamic-wind (lambda () (display "enter")) (lambda () (error "fail")) (lambda () (display "leave"))))')]);
     assert.equal(cleaned.status, 0, cleaned.stderr.toString());
     assert.equal(cleaned.stdout.toString(), 'enterleavecaught');
@@ -403,6 +430,52 @@ try {
     assert.deepEqual(output.listeners('error'), [onError]);
     assert.equal(output.listenerCount('close'), 0);
   });
+  await check('stale size reports charge actual disk snapshots and release reservations once', async () => {
+    const root = await mkdtemp(join(folder, 'stale-'));
+    await writeFile(join(root, 'snapshot'), new Uint8Array(MAX_BYTES));
+    const bridge = diskBridge(root);
+    const provider = new ScopedHostProvider({ ...bridge,
+      async stat(name) { return { ...await bridge.stat(name), size: 1 }; },
+    });
+    const a = await provider.open('/snapshot');
+    assert.ok(a >= 0);
+    assert.equal(provider.bytes, MAX_BYTES, 'charge the actual snapshot');
+    const b = await provider.open('/snapshot');
+    assert.ok(b >= 0);
+    assert.equal(provider.bytes, 2 * MAX_BYTES);
+    assert.equal(await provider.open('/snapshot'), STATUS.noSpace);
+    assert.equal(provider.pendingOpens, 0);
+    assert.equal(provider.discard(a), STATUS.ok);
+    assert.equal(provider.discard(a), STATUS.badHandle);
+    assert.equal(provider.bytes, MAX_BYTES);
+    assert.equal(await provider.close(b), STATUS.ok);
+    assert.equal(await provider.close(b), STATUS.badHandle);
+    assert.equal(provider.bytes, 0);
+    assert.equal(provider.openHandles, 0);
+  });
+
+  await check('full buffer overwrites preserve accepted bytes at the aggregate disk cap', async () => {
+    const root = await mkdtemp(join(folder, 'overwrite-'));
+    const file = join(root, 'data');
+    await writeFile(file, new Uint8Array(MAX_BYTES));
+    const provider = new ScopedHostProvider(diskBridge(root, { writable: true }));
+    const held = await provider.open('/data');
+    const fd = await provider.open('/data', OPEN.read | OPEN.write);
+    assert.ok(held >= 0 && fd >= 0);
+    assert.equal(provider.bytes, 2 * MAX_BYTES);
+    for (const value of [17, 42]) {
+      assert.equal(provider.seek(fd, 0, SEEK.start), 0);
+      assert.equal(provider.write(fd, new Uint8Array(MAX_BYTES).fill(value)), MAX_BYTES, 'overwrite in place');
+      assert.equal(provider.bytes, 2 * MAX_BYTES);
+    }
+    assert.equal(provider.write(fd, Uint8Array.of(99)), STATUS.noSpace);
+    assert.equal(await provider.close(fd), STATUS.ok);
+    assert.equal(provider.bytes, MAX_BYTES);
+    assert.equal(await provider.close(held), STATUS.ok);
+    assert.equal(provider.bytes, 0);
+    assert.deepEqual(await readFile(file), Buffer.alloc(MAX_BYTES, 42));
+  });
+
   await check('scoped native workspace quota refuses initial writes without creating files and preserves accepted operations', async () => {
     const native = join(folder, 'quota');
     await mkdir(native);

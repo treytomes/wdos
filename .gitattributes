@@ -9,3 +9,7 @@
 *.ico       binary
 *.icns      binary
 *.wasm      binary
+
+.opencode/skills/sdd/scripts/* text eol=lf
+
+.githooks/* text eol=lf

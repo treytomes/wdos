@@ -1448,26 +1448,26 @@
         (lambda () (set! console-write-at! write) (set! set-console-cell! cell))))))
 
 (define-test ui-file-selection-limits-race-recheck-and-tiny-clipping
-  (let* ((root (ui-selector-fixtures)) (list directory-list)
-         (directory directory?) (dialog #f))
+  (let* ((root (ui-selector-fixtures)) (list %ui-picker-list)
+         (directory %ui-picker-stat) (dialog #f))
     (dynamic-wind
-      (lambda () (set! directory-list (lambda (path)
+      (lambda () (set! %ui-picker-list (lambda (path)
         (if (string=? path root) (map number->string (iota 257)) (list path)))))
       (lambda ()
         (set! dialog (ui-file-selection-dialog "Open" 'open root "*" (lambda (app result) #f)))
         (check (vector-ref (%ui-select-browser dialog) 4) '())
         (check-true (string-search (vector-ref (%ui-select-browser dialog) 10) "Cannot list")))
-      (lambda () (set! directory-list list)))
+      (lambda () (set! %ui-picker-list list)))
     (set! dialog (ui-file-selection-dialog "Save" 'save root "MAIN.TXT" (lambda (app result) #f)))
     (%ui-file-selection-action! dialog 'accept)
     (let ((target (vector-ref (%ui-select-browser dialog) 11)))
       (dynamic-wind
-        (lambda () (set! directory? (lambda (path) (or (string=? path target) (directory path)))))
+        (lambda () (set! %ui-picker-stat (lambda (path) (if (string=? path target) "d:replacement" (directory path)))))
         (lambda ()
           (check-false (%ui-file-selection-action! dialog 'accept))
           (check-false (vector-ref (%ui-select-browser dialog) 11))
           (check-true (string-search (vector-ref (%ui-select-browser dialog) 10) "now a directory")))
-        (lambda () (set! directory? directory)))))
+        (lambda () (set! %ui-picker-stat directory)))))
   (let* ((root (ui-selector-fixtures)) (write console-write-at!) (cell set-console-cell!)
          (dialog (ui-file-selection-dialog "Open" 'open root "MAIN.TXT" (lambda (app result) #f))))
     (dynamic-wind
@@ -1482,13 +1482,32 @@
         (check (ui-dialog-dispatch! dialog (ui-key-event 'escape #f '() 'down) '(2 1)) '#(#f)))
       (lambda () (set! console-write-at! write) (set! set-console-cell! cell)))))
 
+(define-test ui-picker-fails-closed-on-changed-or-denied-replacement
+  (let* ((root (ui-selector-fixtures)) (stat %ui-picker-stat)
+         (file (string-append root "/MAIN.TXT")))
+    (for-each (lambda (replacement)
+      (let* ((dlg (ui-file-selection-dialog "Save" 'save root "MAIN.TXT" (lambda args #f)))
+             (b (%ui-select-browser dlg)))
+        (check-false (%ui-file-selection-action! dlg 'accept))
+        (check (vector-ref b 11) file)
+        (dynamic-wind
+          (lambda () (set! %ui-picker-stat (lambda (p) (if (string=? p file) replacement (stat p)))))
+          (lambda ()
+            (check-false (%ui-file-selection-action! dlg 'accept))
+            (check-false (vector-ref b 11))
+            (check-true (string-search (vector-ref b 10) "Cannot validate")))
+          (lambda () (set! %ui-picker-stat stat)))))
+      '("f:other-mount" "m:removed" "x:refused"))
+    (check (call-with-input-file file read-line) "fixture")))
+
 (define-test ui-file-selection-scrollbars-respond-without-directory-io
-  (let* ((root (ui-selector-fixtures)) (listing directory-list) (dialog #f)
+  (let* ((root (ui-selector-fixtures)) (listing %ui-picker-list) (dialog #f)
          (names (map (lambda (i) (string-append (number->string i) "-" (make-string 64 #\a) ".lisp")) (iota 20))))
     (dynamic-wind
-      (lambda () (set! directory-list (lambda (path) (if (string=? path root) names (listing path)))))
+      (lambda () (set! %ui-picker-list (lambda (path) (if (string=? path root)
+        (map (lambda (name) (cons name #\f)) names) (listing path)))))
       (lambda () (set! dialog (ui-file-selection-dialog "Open" 'open root "*" (lambda (app result) #f))))
-      (lambda () (set! directory-list listing)))
+      (lambda () (set! %ui-picker-list listing)))
     (let* ((size '(80 30)) (b (%ui-select-browser dialog))
            (inner (cdr (assq 'files (%ui-select-parts dialog size))))
            (x (vector-ref inner 0)) (y (vector-ref inner 1))
@@ -1612,7 +1631,7 @@
     (check results '(#f #f #f))))
 (define-test ui-file-selection-folder-double-click-is-completed-timed-and-safe
   (let* ((root (ui-selector-fixtures)) (sub (string-append root "/sub"))
-         (clock get-internal-real-time) (listing directory-list) (time 100) (reads 0)
+         (clock get-internal-real-time) (listing %ui-picker-list) (time 100) (reads 0)
          (cwd (current-directory)) (size '(80 30)) (dialog #f) (point #f))
     (unless (directory? (string-append sub "/child")) (make-directory (string-append sub "/child")))
     (call-with-output-file (string-append sub "/inside.txt") (lambda (port) (display "fixture" port)))
@@ -1626,7 +1645,7 @@
     (dynamic-wind
       (lambda ()
         (set! get-internal-real-time (lambda () time))
-        (set! directory-list (lambda (path) (set! reads (+ reads 1)) (listing path))))
+        (set! %ui-picker-list (lambda (path) (set! reads (+ reads 1)) (listing path))))
       (lambda ()
         (sample 'down 100) (sample 'up 140)
         (check (vector-ref (%ui-select-browser dialog) 1) root)
@@ -1655,7 +1674,7 @@
         (sample 'down 1700) (sample 'up 1710 #t)
         (sample 'down 1750) (sample 'up 1760)
         (check (vector-ref (%ui-select-browser dialog) 1) root))
-      (lambda () (set! get-internal-real-time clock) (set! directory-list listing)))))
+      (lambda () (set! get-internal-real-time clock) (set! %ui-picker-list listing)))))
 
 (when (main-module?)
   (let ((result (run-tests/report)))

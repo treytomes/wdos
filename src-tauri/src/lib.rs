@@ -218,6 +218,8 @@ struct FsEntry {
 
 #[derive(Serialize)]
 struct FsStat {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    identity: Option<String>,
     name: String,
     kind: &'static str,
     size: u64,
@@ -466,9 +468,13 @@ fn fs_stat(
     home: State<HomeDisk>,
     disk: Option<String>,
     path: String,
+    picker: Option<bool>,
 ) -> Result<FsStat, FsError> {
     let root = root_of(&scope, &home, disk.as_deref())?;
-    let target = resolve_scoped_path(&root, &path)?;
+    let target = resolve_scoped_path(&root, &path).map_err(|e| {
+        // A failed scope check (including a dangling link) is never proof of absence.
+        if picker == Some(true) && e.kind == "not-found" { FsError { kind: "unavailable", message: "picker path unavailable".into() } } else { e }
+    })?;
     let meta = fs::metadata(&target).map_err(|e| FsError::io(&path, &e))?;
     let modified_ms = meta
         .modified()
@@ -481,6 +487,15 @@ fn fs_stat(
         .unwrap_or_else(|| "/".to_string());
 
     Ok(FsStat {
+        identity: picker.filter(|v| *v).map(|_| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                format!("{}:{}:{}:{}", meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+            }
+            #[cfg(not(unix))]
+            { format!("{:?}:{:?}", meta.created().ok(), meta.modified().ok()) }
+        }),
         name,
         kind: file_kind(&meta),
         size: meta.len(),
@@ -489,16 +504,48 @@ fn fs_stat(
     })
 }
 
+// First collect only names. Never stat or open a child before the count gate.
+fn picker_entries(names: impl Iterator<Item = io::Result<std::ffi::OsString>>) -> Result<Vec<FsEntry>, FsError> {
+    let mut items = Vec::new();
+    for name in names {
+        if items.len() == 256 { return Err(FsError::other("picker directory too large".into())); }
+        let name = name.map_err(|e| FsError::io("picker", &e))?.into_string()
+            .map_err(|_| FsError::other("invalid picker filename".into()))?;
+        if name.is_empty() || name.len() > 255 || name.chars().any(|ch| ch.is_ascii_control() || ch == '/' || ch == '\\') {
+            return Err(FsError::other("invalid picker filename".into()));
+        }
+        items.push(FsEntry { name, kind: "other", size: 0 });
+    }
+    Ok(items)
+}
+
+fn picker_directory(root: &Path, path: &str, entries: fs::ReadDir) -> Result<Vec<FsEntry>, FsError> {
+    let mut items = picker_entries(entries.map(|item| item.map(|entry| entry.file_name())))?;
+    for item in &mut items {
+        let rel = format!("{}/{}", path.trim_end_matches('/'), item.name);
+        match resolve_scoped_path(root, &rel) {
+            Ok(child) => item.kind = file_kind(&fs::metadata(child).map_err(|e| FsError::io(&rel, &e))?),
+            Err(e) if e.kind == "outside" || e.kind == "not-found" => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(items)
+}
+
 #[tauri::command]
 fn fs_list(
     scope: State<FsScope>,
     home: State<HomeDisk>,
     disk: Option<String>,
     path: String,
+    picker: Option<bool>,
 ) -> Result<Vec<FsEntry>, FsError> {
     let root = root_of(&scope, &home, disk.as_deref())?;
     let target = resolve_scoped_path(&root, &path)?;
     let entries = fs::read_dir(&target).map_err(|e| FsError::io(&path, &e))?;
+    if picker == Some(true) {
+        return picker_directory(&root, &path, entries);
+    }
     let mut items = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| FsError::io(&path, &e))?;
@@ -1314,7 +1361,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        folder_of, header_list, is_console_url, opened_kind, opened_paths, request_of,
+        folder_of, header_list, is_console_url, opened_kind, opened_paths, picker_directory, picker_entries, request_of,
         resolve_scoped_path, root_of, web_url, FsError, FsScope, HomeDisk, HttpRequest,
     };
     use std::fs;
@@ -1404,6 +1451,28 @@ mod tests {
     }
 
     #[test]
+    fn picker_stops_at_257_without_touching_more_entries() {
+        let mut seen = 0;
+        let names = (0..300).map(|n| { seen += 1; Ok(std::ffi::OsString::from(n.to_string())) });
+        assert!(picker_entries(names).is_err());
+        assert_eq!(seen, 257);
+        let root = make_temp_root("picker");
+        for i in 0..255 { fs::write(root.join(i.to_string()), b"").unwrap(); }
+        let list = || fs::read_dir(&root).unwrap().map(|r| r.map(|e| e.file_name()));
+        assert_eq!(picker_entries(list()).unwrap().len(), 256);
+        fs::write(root.join("extra"), b"").unwrap();
+        assert!(picker_entries(list()).is_err());
+        assert_eq!(list().count(), 257);
+        assert!(picker_entries(std::iter::once(Err(io::ErrorKind::PermissionDenied.into()))).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            assert!(picker_entries(std::iter::once(Ok(std::ffi::OsString::from_vec(vec![255])))).is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn resolves_relative_and_leading_slash_paths() {
         let root = make_temp_root("relative");
         assert_eq!(resolve_scoped_path(&root, "").unwrap(), root);
@@ -1449,6 +1518,11 @@ mod tests {
         assert!(resolve_scoped_path(&root, "dangling-dir/new.txt").is_err());
         assert!(!outside.join("new.txt").exists());
         symlink(root.join("sub"), root.join("inside")).unwrap();
+        let entries = picker_directory(&root, "", fs::read_dir(&root).unwrap()).unwrap();
+        for name in ["existing", "dangling", "dangling-dir"] {
+            assert_eq!(entries.iter().find(|e| e.name == name).unwrap().kind, "other");
+        }
+        assert_eq!(entries.iter().find(|e| e.name == "inside").unwrap().kind, "dir");
         assert_eq!(
             resolve_scoped_path(&root, "inside/hello.txt").unwrap(),
             root.join("sub/hello.txt")

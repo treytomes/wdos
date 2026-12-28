@@ -1,5 +1,8 @@
+import { bitmapLimitChecks } from './bitmap-limits-checks.mjs';
 /** F2: borrowed layers, program text, protected console and evaluator parity. */
 import assert from 'node:assert/strict';
+import { waitForGraphics } from './graphics-wait.mjs';
+/** @typedef {import('./graphics-wait.mjs').GraphicsPhase} GraphicsPhase */
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -79,6 +82,31 @@ function request(host, op, target, value = 0) {
   return { status, packet, view };
 }
 group('graphics layers');
+await bitmapLimitChecks();
+
+await check('graphics deadline: cold entry may become ready after 15 seconds', async () => {
+  let ms = 0;
+  await waitForGraphics(() => ms >= 20000, async () => { ms += 1000; }, 'cold-start', () => ms);
+  assert.equal(ms, 20000);
+  await waitForGraphics(() => false, async () => true);
+});
+await check('graphics deadline: ordinary transitions still expire at 15 seconds', async () => {
+  let ms = 0;
+  await assert.rejects(waitForGraphics(() => ms >= 16000, async () => { ms += 1000; }, undefined, () => ms),
+    /transition state did not arrive within 15000ms/u);
+  assert.equal(ms, 15000);
+});
+await check('graphics deadline: missing cold readiness expires at 60 seconds', async () => {
+  let ms = 0;
+  await assert.rejects(waitForGraphics(() => false, async () => { ms += 1000; }, 'cold-start', () => ms),
+    /cold-start state did not arrive within 60000ms/u);
+  assert.equal(ms, 60000);
+});
+await check('graphics deadline: predicate and tick errors propagate unchanged', async () => {
+  const failure = new Error('fixture failure');
+  await assert.rejects(waitForGraphics(() => { throw failure; }, async () => {}), e => e === failure);
+  await assert.rejects(waitForGraphics(() => false, async () => { throw failure; }), e => e === failure);
+});
 await check('sprite conversion retention: frame/tint changes including off-screen actors preserve hot surfaces', () => {
   const bitmaps = new Bitmaps(), controller = new Sprites(bitmaps);
   const images = Array.from({length:15}, () => bitmaps.add({
@@ -215,6 +243,32 @@ await check('F4 PNG codec: real Node PNG fixtures, deterministic writer, support
   await assert.rejects(decodePng(fixturePng(6,1,1,new Array(100000).fill(0)),nodePngInflate), 'inflation bomb');
   await assert.rejects(decodePng(fixturePng(3,1,1,[0,2],[1,2,3]),nodePngInflate), 'bad palette index');
   await assert.rejects(decodePng(fixturePng(6,1,1,[5,1,2,3,4]),nodePngInflate), 'bad filter');
+});
+await check('bitmap-limit: pending PNG and RGBA share the 256th slot and release it once',async()=>{
+  const vfs=createRoot(); await putPng(vfs,'/home/Ship.png',CHECKER_PNG);
+  const host = new Host({memory:new Memory(),terminal:{print(){},clear(){}},vfs});
+  const b=host._graphics.bitmaps;
+  host.bitmapFiles.codec=createPngCodec({bitmap:null,inflate:nodePngInflate});
+  const path=new TextEncoder().encode('/home/Ship.png');
+  const packet=new Uint8Array(16+path.length), view=new DataView(packet.buffer);
+  view.setUint32(0,256,true);view.setUint32(4,1,true);view.setUint32(8,207,true);packet.set(path,16);
+  const load=()=>{host.memory.writeBytes(256,packet);return host.syscall(31,15,256,packet.length);};
+  try {
+    for(let i=0;i<255;i++)b.add({width:1,height:1,data:new Uint8ClampedArray(4)},256);
+    assert.equal(load(),STATUS.pending);assert.equal(b.reservedEntries,1);
+    assert.throws(()=>b.begin(1,1,256),/quota/u);
+    assert.throws(()=>b.room(1,1,1),/quota/u);
+    let status=load();
+    for(let i=0;i<1000&&status===STATUS.pending;i++){await new Promise(r=>setTimeout(r,1));status=load();}
+    assert.equal(status,packet.length);assert.equal(b.entries.size,256);assert.equal(b.reservedEntries,0);
+    const reply=host.memory.readBytes(256,packet.length).slice(), result=new DataView(reply.buffer);
+    assert.equal(result.getUint32(0,true),256);b.release(result.getUint32(12,true));
+    const id=b.begin(1,1,256);b.open(id).filled=4;
+    assert.throws(()=>b.room(1,1,1),/quota/u);b.finish(id,true);assert.equal(b.entries.size,256);
+    b.release(id);assert.equal(load(),STATUS.pending);assert.ok(host.cancelBitmapFiles());
+    assert.equal(b.reservedEntries,0);assert.equal(b.reservedBytes,0);
+  } finally {host.closeFiles();}
+  assert.equal(b.bytes,0);assert.equal(b.references.size,0);
 });
 await check('F4 PNG raw Host: refused private close quarantines one FD and recovery retries without publishing images',async()=>{
   const vfs=createRoot(),provider=new MemoryProvider();vfs.remount('/home',provider);
@@ -961,7 +1015,7 @@ await check('backdrop setters affect transparent cells, not opaque cells or sele
 
 /** @param {boolean} compiled evaluator
  * @param {{ homeSource?: string, homeInit?: string, audio?: () => import('../src/os/audio-backend.js').AudioBackend }} [options] actual boot integration
-  * @returns {Promise<{ vfs: import('../src/fs/vfs.js').Vfs, manager: DisplayManager, text: TextDisplay, machine: Machine, posts: any[], type: (line: string, settle?: boolean) => Promise<void>, wait: () => Promise<void>, key: (key: string, options?: Partial<KeyboardEvent>) => void, down: (key: string) => void, up: (key: string) => void, stop: () => void }>} prompt */
+  * @returns {Promise<{ vfs: import('../src/fs/vfs.js').Vfs, manager: DisplayManager, text: TextDisplay, machine: Machine, posts: any[], type: (line: string, settle?: boolean, phase?: GraphicsPhase) => Promise<void>, wait: (phase?: GraphicsPhase) => Promise<void>, key: (key: string, options?: Partial<KeyboardEvent>) => void, down: (key: string) => void, up: (key: string) => void, stop: () => void }>} prompt */
 async function prompt(compiled, options = {}) {
   const { manager, text, keyboard } = stack();
   /** @type {any[]} */ const posts = [];
@@ -987,7 +1041,7 @@ async function prompt(compiled, options = {}) {
     ['/lib/svg.lisp', readFileSync(join(ROOT, 'lib/svg.lisp'), 'utf8')],
     ['/lib/tiled.lisp', readFileSync(join(ROOT, 'lib/tiled.lisp'), 'utf8')],
     ...COG_IMAGES.map((path) => /** @type {[string, string]} */ ([imagePath(path), readFileSync(join(ROOT, path), 'utf8')])),
-    ...COG_LIBRARY.filter(path=>['lib/pretty.lisp','lib/sfx.lisp','lib/audio-synth.lisp','lib/console-ui.lisp'].includes(path)||path.startsWith('lib/console-ui/'))
+    ...COG_LIBRARY.filter(path=>['lib/pretty.lisp','lib/sfx.lisp','lib/audio-synth.lisp','lib/random.lisp','lib/console-ui.lisp'].includes(path)||path.startsWith('lib/console-ui/'))
       .map(path=>/** @type {[string,string]} */([`/${path}`,readFileSync(join(ROOT,path),'utf8')])),
     ...COG_SOUNDS.map(path=>/** @type {[string,string]} */([soundPath(path),readFileSync(join(ROOT,path),'utf8')])),
   ]);
@@ -997,39 +1051,65 @@ async function prompt(compiled, options = {}) {
   ]);
   const machine = new Machine({ terminal: text, kernel, vfs });
   machine.boot();
-  const wait = async () => {
-    for (const start = Date.now(); Date.now() - start < 15000;) {
-      if (machine.status !== 'running') return;
+  /** @param {GraphicsPhase} [phase] */
+  const wait = async (phase = 'transition') => {
+    await waitForGraphics(() => machine.status !== 'running', async () => {
       machine.tick();
       await new Promise((resolve) => setTimeout(resolve, 2));
-      if (text.consoleInput.line !== null) return;
-    }
-    throw new Error('prompt did not return');
+      return text.consoleInput.line !== null;
+    }, phase);
   };
   await wait();
   return { vfs, manager, text, machine, posts, wait, key(key, options) { keyboard.key(key, options); keyboard.release(key, options); },
     down(key) {keyboard.key(key);}, up(key) {keyboard.release(key);},
-    stop() { for (const port of ports) port.terminate(); if (!machine.host.halted) machine.host.syscall(SYSCALL.exit, 0); }, async type(line, settle = true) {
+    stop() { for (const port of ports) port.terminate(); if (!machine.host.halted) machine.host.syscall(SYSCALL.exit, 0); }, async type(line, settle = true, phase = 'transition') {
     for (const key of line) { keyboard.key(key); keyboard.release(key); }
     keyboard.key('Enter'); keyboard.release('Enter');
     await Promise.resolve();
-    if (settle) { try { await wait(); } catch(error) { throw new Error(`${line}: ${error}\n${output(text)}`); } }
+    if (settle) { try { await wait(phase); } catch(error) { throw new Error(`${line}: ${error}\n${output(text)}`); } }
   } };
 }
-/** @param {Machine} machine machine @param {() => boolean} predicate state @returns {Promise<void>} */
-async function until(machine, predicate) {
-  for (const start = Date.now(); Date.now() - start < 15000;) {
-    if (predicate()) return;
+/** @param {Machine} machine machine @param {() => boolean} predicate state @param {GraphicsPhase} [phase] @returns {Promise<void>} */
+async function until(machine, predicate, phase = 'transition') {
+  await waitForGraphics(predicate, async () => {
     machine.tick();
     await new Promise((resolve) => setTimeout(resolve, 2));
-  }
-  throw new Error('graphics lifecycle state did not arrive');
+  }, phase);
 }
 /** @param {TextDisplay} text console @returns {string} printed text */
 function output(text) {
   return Array.from({ length: text.rows }, (_, row) => Array.from({ length: text.cols }, (_, col) => text.cell(col, row)).join('').trimEnd()).join('\n');
 }
 const VIEW_RED='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#ff0000"/></svg>';
+for (const compiled of [false,true]) await check(`bitmap-limit: ${compiled?'compiled':'reference'} retention, implicit capture, composition and SVG`,async()=>{
+  const p=await prompt(compiled), store=p.machine.host._graphics.bitmaps;
+  try {
+    await p.type("(hash-table-set! *env* 'bitmap-limit 1)");
+    await p.type('(define plane (make-image 1 1))');
+    await p.type('(define actor (make-sprite plane))');
+    await p.type('(define tiles (make-tile-set plane 1 1))');
+    await p.type('(release-image! plane)');
+    assert.equal(store.retained.size,1);assert.equal(store.bytes,4);
+    await p.type("(define canvas (make-display 'pixel))");await p.type('(resize-display! canvas 2 2)');
+    await p.type("(guard (e (else 'implicit-refused)) (make-sprite canvas))");
+    assert.match(output(p.text),/implicit-refused\n/u);assert.equal(store.entries.size,0);
+    await p.type('(release-sprite! actor)');assert.equal(store.retained.size,1);
+    await p.type('(release-tile-set! tiles)');assert.equal(store.bytes,0);
+    await p.type('(define snap (image-region canvas 0 0 1 1))');assert.equal(store.bytes,4);
+    await p.type("(guard (e (else 'crop-refused)) (image-region snap 0 0 1 1))");
+    assert.match(output(p.text),/crop-refused\n/u);assert.equal(store.entries.size,1);
+    await p.type("(guard (e (else 'compose-refused)) (compose-image 1 1 '()))");
+    assert.match(output(p.text),/compose-refused\n/u);assert.equal(store.entries.size,1);
+    await p.type("(hash-table-set! *env* 'bitmap-limit 2)");
+    await p.type("(define combined (compose-image 1 1 '()))");assert.equal(store.entries.size,2);
+    await p.type('(release-image! combined)');await p.type('(release-image! snap)');
+    await p.type('(release-display! canvas)');assert.equal(store.bytes,0);
+    await p.type("(require 'svg)",true,'cold-start');
+    await p.type(`(define art (svg->image (string->svg ${JSON.stringify(VIEW_RED)}) 2 2))`);
+    assert.equal(store.bytes,16,output(p.text));await p.type('(release-image! art)');
+    assert.equal(store.bytes,0);assert.equal(store.references.size,0);
+  } finally {p.stop();}
+});
 /** @param {Awaited<ReturnType<typeof prompt>>} p */
 function seedView(p){
   seedRoot(p.vfs,[
@@ -1042,7 +1122,7 @@ function seedView(p){
 for(const compiled of [false,true])await check(`SVG view ${compiled?'compiled':'reference'}: pure sizing, pan and path preflight`,async()=>{
   const p=await prompt(compiled);
   try{
-    seedView(p);await p.type("(require 'view-svg)");
+    seedView(p);await p.type("(require 'view-svg)", true, 'cold-start');
     await p.type(`(define d (string->svg ${JSON.stringify(VIEW_RED)}))`);
     await p.type("(list (%view-svg-plan d 'fit '(640 480)) (%view-svg-plan d 1 '(640 480)) (%view-svg-plan d 2 '(640 480)))");
     assert.match(output(p.text),/\(\(608 360\) \(16 16\) \(32 32\)\)/u);
@@ -1062,7 +1142,7 @@ await check('SVG view compiled: actual view preview, scale, Open refusal/replace
     seedView(p);await p.type('(load "/bin/view.lisp")');
     await p.type('(load "/usr/examples/view-svg.lisp")');assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
     await p.type('(view "/home/red.svg")',false);
-    await until(p.machine,()=>ready()||p.text.consoleInput.line!==null);
+    await until(p.machine,()=>ready()||p.text.consoleInput.line!==null, 'cold-start');
     assert.equal(ready(),true,output(p.text)+'\n'+(p.manager.display(0) instanceof TextDisplay?output(overlay()):''));
     let before=output(p.text);
     assert.deepEqual(/** @type {PixelDisplay} */(p.manager.display(1)).pixel(320,276),rgba(255,0,0,255));
@@ -1104,7 +1184,7 @@ await check('SVG view compiled: nested more, caller reserves and malformed SVG r
   const p=await prompt(true);
   try{
     seedView(p);await p.type('(load "/bin/view.lisp") (load "/bin/more.lisp")');
-    await p.type('(guard (e (#t \'SVG_REFUSED)) (view "/home/bad.svg"))');
+    await p.type('(guard (e (#t \'SVG_REFUSED)) (view "/home/bad.svg"))', true, 'cold-start');
     assert.match(output(p.text),/SVG_REFUSED/u);assert.equal(p.manager.display(0).mode,0);
     await p.type('(guard (e (#t \'PAGER_REFUSED)) (more (view "/home/red.svg")))');
     assert.match(output(p.text),/PAGER_REFUSED/u);assert.equal(p.manager.display(0).mode,0);
@@ -1124,7 +1204,7 @@ await check('SVG view compiled: actual bitmap quota refusal keeps the previous p
   try{
     seedView(p);await p.type('(load "/bin/view.lisp")');await p.type('(view "/home/red.svg")',false);
     await until(p.machine,()=>bitmaps.entries.size===1&&p.manager.display(0) instanceof TextDisplay&&
-      output(/** @type {TextDisplay} */(p.manager.display(0))).includes('Source preserved'));
+      output(/** @type {TextDisplay} */(p.manager.display(0))).includes('Source preserved'), 'cold-start');
     const original=[...bitmaps.entries.entries()][0];assert.ok(original);
     for(let i=0;i<63;i++)caller.push(bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)}));
     let attempts=0;const room=bitmaps.room.bind(bitmaps);
@@ -1141,7 +1221,7 @@ await check('SVG view compiled: debugger continue keeps the preview; abort relea
   const p=await prompt(true);
   try{
     seedView(p);await p.type('(load "/bin/view.lisp")');await p.type('(view "/home/red.svg")',false);
-    await until(p.machine,()=>p.machine.host._graphics.bitmaps.entries.size===1&&p.text.consoleInput.selection===2);
+    await until(p.machine,()=>p.machine.host._graphics.bitmaps.entries.size===1&&p.text.consoleInput.selection===2, 'cold-start');
     assert.equal(p.machine.interrupt(),true);await p.wait();
     await p.type('continue',false);
     await until(p.machine,()=>p.text.consoleInput.selection===2);
@@ -1290,10 +1370,12 @@ for (const compiled of [false, true]) {
       assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
       assert.deepEqual(await pngBytes(p.vfs,'/tmp/large.png'),bytes);
       if(compiled) {
-        const calls=p.posts.slice(before).filter(m=>m.type==='call'&&m.number===31&&m.args[0]===12&&
-          m.payload instanceof Uint8Array&&m.payload.length>=12&&[207,208].includes(new DataView(m.payload.buffer,m.payload.byteOffset).getUint32(4,true)));
-        assert.equal(calls.length,2,'one load and one save public file call, no repeated effect');
-        assert.ok(calls.every(m=>m.payload.length<=1012),'no encoded PNG payload crosses VM boundary');
+        const calls=p.posts.slice(before).filter(m=>m.type==='call'&&m.number===31&&[12,15].includes(m.args[0])&&
+          m.payload instanceof Uint8Array&&m.payload.length>=(m.args[0]===15?16:12)&&
+          [207,208].includes(new DataView(m.payload.buffer,m.payload.byteOffset).getUint32(m.args[0]===15?8:4,true)));
+        assert.deepEqual(calls.map(m=>m.args[0]),[15,12],'one quota-aware load and one legacy save, no repeated effect');
+        assert.equal(new DataView(calls[0].payload.buffer,calls[0].payload.byteOffset).getUint32(0,true),64);
+        assert.ok(calls.every(m=>m.payload.length-(m.args[0]===15?4:0)<=1012),'no encoded PNG payload crosses VM boundary');
       }
     } finally {p.stop();}
   });
@@ -2802,6 +2884,18 @@ await check('F6 native TileDisplay: conversion, fractional offsets, overlap row 
   draws.length=0;d.render(ctx,pageOf(4,3));assert.deepEqual(draws[0]?.slice(5),[0,0,3,2]);
   d.clearAssets();
 });
+await check('JRPG compiled sound fixture supplies the full synthesis library chain', async () => {
+  const p = await prompt(true);
+  try {
+    for (const name of ['sfx', 'audio-synth', 'random']) {
+      const path = `/lib/${name}.lisp`;
+      const fd = await p.vfs.open(path, OPEN.read);
+      assert.ok(fd >= 0, `missing compiled graphics fixture: ${path}`);
+      assert.equal(await p.vfs.close(fd), 0);
+    }
+  } finally { p.stop(); }
+});
+
 await check('JRPG loading compiled: cold run shows library/asset stages before handing over to the UI',async()=>{
   const p=await prompt(true);
   try {
@@ -2816,7 +2910,7 @@ await check('JRPG loading compiled: cold run shows library/asset stages before h
       for(const label of ['Preparing demo','Loading sound recipes','Loading graphics library','Rendering terrain SVG','Ready - arrows move'])
         if(panel.includes(label))seen.add(label);
       return panel.includes('File')&&panel.includes('Pos: 1,2')&&p.text.consoleInput.selection===2;
-    });
+    }, 'cold-start');
     for(const label of ['Preparing demo','Loading sound recipes','Loading graphics library','Rendering terrain SVG','Ready - arrows move'])
       assert.ok(seen.has(label),`visible cold loading stage: ${label}`);
     assert.equal(p.text.cell(0,0),'K');
@@ -2892,7 +2986,7 @@ await check('JRPG sounds compiled: gameplay cues, menu mute, recovery, refusal a
   const backend=new RecordingAudioBackend(),p=await prompt(true,{audio:()=>backend});
   try {
     seedRoot(p.vfs,[['/usr/examples/jrpg-scene.lisp',readFileSync(join(ROOT,'docs/examples/jrpg-scene.lisp'),'utf8')]]);
-    await p.type('(load "/usr/examples/jrpg-scene.lisp")');
+    await p.type('(load "/usr/examples/jrpg-scene.lisp")', true, 'cold-start');
     assert.equal(backend.events.length,0);
     const panel=()=>output(/** @type {TextDisplay} */(p.manager.display(0)));
     await p.type('(run-file "/usr/examples/jrpg-scene.lisp")',false);
@@ -2972,7 +3066,7 @@ for(const compiled of [false,true]) {
     const backend=new RecordingAudioBackend(),p=await prompt(compiled,{audio:()=>backend});
     try {
       seedRoot(p.vfs,[['/usr/examples/jrpg-scene.lisp',readFileSync(join(ROOT,'docs/examples/jrpg-scene.lisp'),'utf8')]]);
-      await p.type('(load "/usr/examples/jrpg-scene.lisp")');
+      await p.type('(load "/usr/examples/jrpg-scene.lisp")', true, 'cold-start');
       await p.type('(define sound-bank (%jrpg-make-sounds))');
       assert.equal(backend.events.length,0,'load/render never plays or activates sound');
       await p.type('(define caller-voice (audio-play-voice! (audio-clip #(1000 0 -1000 0) 8000) 0.01))');
@@ -3334,7 +3428,7 @@ for(const compiled of [false,true]) {
     const p=await prompt(compiled);
     try {
       seedRoot(p.vfs,[['/usr/examples/jrpg-scene.lisp',readFileSync(join(ROOT,'docs/examples/jrpg-scene.lisp'),'utf8')]]);
-      await p.type('(load "/usr/examples/jrpg-scene.lisp")');
+      await p.type('(load "/usr/examples/jrpg-scene.lisp")', true, 'cold-start');
       const g=p.machine.host._graphics;
        for(const slot of [0,1,2])assert.equal(p.manager.display(slot).mode,0);
        assert.equal(g.bitmaps.bytes,0);

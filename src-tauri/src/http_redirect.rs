@@ -69,6 +69,8 @@ mod tests {
                         }
                         Err(e) => panic!("fixture accept: {e}"),
                     };
+                    // Windows may inherit the listener’s nonblocking mode. Bound blocking reads below.
+                    socket.set_nonblocking(false).unwrap();
                     socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
                     let mut bytes = Vec::new();
                     while !bytes.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -236,6 +238,8 @@ mod tests {
                     other => panic!("body fixture accept: {other:?}"),
                 }
             };
+            // Windows can inherit nonblocking mode from the polling listener.
+            socket.set_nonblocking(false).unwrap();
             socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let mut head = Vec::new();
             while !head.windows(4).any(|w| w == b"\r\n\r\n") {

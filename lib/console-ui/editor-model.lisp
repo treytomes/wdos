@@ -3,7 +3,7 @@
 ;; Editing model, independent of input/readers and painters.
 ;; text,caret,top,left,goal,limit,anchor,undo,redo,serial,revision,saved,cost,
 ;; group,dragging,line-index,max-scalars,max-lines,gap-buffer,gap-start/gap-end,
-;; mutation,last-change,tab-index. Cached text0 is materialized only on demand.
+;; mutation,last-change,tab-index,syntax-cache,width-cache,markdown?. Cached text0 is materialized only on demand.
 (define (%ui-editor-valid-chars? text)
   (and (string? text)
     (every (lambda (c) (let ((code (char->integer c)))
@@ -31,7 +31,7 @@ Requires console-ui. Construct a fixed-capacity scalar gap buffer with indexed l
   (let ((size (if (null? limits) 8192 (car limits))) (lines (if (null? limits) 256 (cadr limits))))
     (%ui-editor-validate text size lines)
     (let ((editor (vector (string-copy text) 0 0 0 #f #f #f '() '() 0 0 0 0 #f #f
-      (list->vector (%ui-editor-lines text)) size lines #f 0 0 0 #f #f #f #f)))
+      (list->vector (%ui-editor-lines text)) size lines #f 0 0 0 #f #f #f #f #f)))
       (%ui-editor-reset-buffer! editor text) editor)))
 (define (ui-text-editor-length editor)
   "(ui-text-editor-length editor)
@@ -48,7 +48,7 @@ Requires console-ui. Validate before replacing copied text under the document's 
   (let ((serial (+ (vector-ref editor 9) 1)))
     (vector-set! editor 0 (string-copy text))
     (for-each (lambda (i) (vector-set! editor i 0)) '(1 2 3 12))
-    (for-each (lambda (i) (vector-set! editor i #f)) '(4 5 6 13 14 24 25))
+    (for-each (lambda (i) (vector-set! editor i #f)) '(4 5 6 13 14 24 25 26))
     (vector-set! editor 7 '()) (vector-set! editor 8 '())
     (for-each (lambda (i) (vector-set! editor i serial)) '(9 10 11))
     (vector-set! editor 15 (list->vector (%ui-editor-lines text)))

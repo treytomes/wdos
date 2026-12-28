@@ -1,8 +1,9 @@
 /** Canonical ZIP pinned-archive gate. No publishing or dataset activation. */
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdtempSync, existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { ZIP_RUNTIME_FILES } from './library.mjs';
@@ -46,7 +47,7 @@ if(options.fetchPos) {
   assert.ok(response.ok,`POS HTTP ${response.status}`);
   const bytes=Buffer.from(await response.arrayBuffer());
   assert.ok(bytes.length<=64*1024*1024);assert.equal(hash(bytes),pins.pos.sha256);
-  files.pos=resolve(mkdtempSync('/tmp/opencode/zip-release-'),'averaged_perceptron_tagger_eng.zip');
+  files.pos=resolve(mkdtempSync(join(tmpdir(), 'zip-release-')),'averaged_perceptron_tagger_eng.zip');
   writeFileSync(files.pos,bytes,{flag:'wx'});
 }
 function fingerprint() {

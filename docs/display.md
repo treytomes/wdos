@@ -663,8 +663,12 @@ Region copies preserve straight RGBA and transparently pad outside the source;
 draw uses the existing native nearest-neighbor source-over implementation.
 F5 adds retained native sprite attachments; there is still no GPU authority.
 
-`src/os/bitmap.js` bounds backing to64 entries/32MiB per Host,4096/axis and
-4194304 pixels per image. Bitmap IDs occupy the upper u32 half, increase across
+The session requests 64 images by default. Set the `bitmap-limit` symbol in
+`*env*` to request 1–256; `(bitmap-limit)` reports the count capped by the
+immutable Host maximum (default 256). `src/os/bitmap.js` independently limits
+backing to 32 MiB per Host and each image to 4096 per axis and 4194304 pixels.
+See [bitmap transport](graphics-boundary.md) and [Chapter 12](manual/12-console-input-and-layers.md).
+Bitmap IDs occupy the upper u32 half, increase across
 Host instances, never reuse/wrap and remain invalid after reset. Bitmap and
 borrowed-layer registries are separate and operations check their kinds. Explicit release is
 an ordered synchronous barrier; teardown frees all entries without finalizers.
