@@ -1,0 +1,33 @@
+;;; Explicit reproducible Park-Miller state. No clocks, global stream or I/O.
+(define (prng-seed seed)
+  "(prng-seed seed)
+Park-Miller v1 state: exact seed0..2147483646 maps to1+(seed modulo2147483646). Endpoints alias. Plain integer state is image data, not cryptographic randomness."
+  (unless (and (exact-integer? seed) (<= 0 seed 2147483646))
+    (error "prng-seed: exact seed must be 0..2147483646"))
+  (+ 1 (modulo seed 2147483646)))
+(define (%prng-state state)
+  (unless (and (exact-integer? state) (<= 1 state 2147483646))
+    (error "PRNG: state must be exact 1..2147483646")))
+(define (prng-next state)
+  "(prng-next state)
+Pure next Park-Miller v1 state, multiplier48271/modulus2147483647. Schrage arithmetic avoids large intermediate products; sequence is unchanged."
+  (%prng-state state)
+  (let ((next (- (* 48271 (modulo state 44488)) (* 3399 (quotient state 44488)))))
+    (if (> next 0) next (+ next 2147483647))))
+(define (prng-unit state)
+  "(prng-unit state)
+Map an existing state to a float in[0,1), (state-1)/2147483646.0. Does not draw."
+  (%prng-state state)
+  (/ (- state 1) 2147483646.0))
+(define (prng-integer state bound)
+  "(prng-integer state bound)
+Return fresh #(value next-state), value0..bound-1. Rejection mapping avoids modulo bias; bound1..2147483646, at most128 draws then visible refusal. No input mutation."
+  (%prng-state state)
+  (unless (and (exact-integer? bound) (<= 1 bound 2147483646))
+    (error "prng-integer: invalid bound"))
+  (let ((ceiling (* (quotient 2147483646 bound) bound)))
+    (let loop ((state state) (attempt 0))
+      (when (= attempt 128) (error "prng-integer: rejection work limit"))
+      (let* ((next (prng-next state)) (value (- next 1)))
+        (if (< value ceiling) (vector (modulo value bound) next)
+          (loop next (+ attempt 1)))))))
