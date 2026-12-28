@@ -236,6 +236,8 @@ mod tests {
                     other => panic!("body fixture accept: {other:?}"),
                 }
             };
+            // Windows can inherit nonblocking mode from the polling listener.
+            socket.set_nonblocking(false).unwrap();
             socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let mut head = Vec::new();
             while !head.windows(4).any(|w| w == b"\r\n\r\n") {

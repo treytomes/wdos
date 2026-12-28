@@ -891,7 +891,8 @@ mod tests {
     #[tokio::test]
     async fn error_output_read_last_does_not_leave_the_program_waiting() {
         let runs = Runs::default();
-        let (program, args) = noisy(3000);
+        // Keep findstr below the Windows argument limit; Unix emits shorter lines.
+        let (program, args) = noisy(if cfg!(windows) { 3000 } else { 5000 });
         let id = runs.start(&program, &args, &scratch("noisy"), Vec::new(), true).unwrap();
         let reading = async {
             let _ = read_all(&runs, id, Stream::Stdout).await;
