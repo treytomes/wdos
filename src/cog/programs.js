@@ -155,14 +155,13 @@ export const INIT_SOURCE = `;; /etc/init.lisp: what this machine runs before it 
 ;; Every line here is a file: delete one and that program is gone.
 ${PROGRAM_FILES.map((file) => `(load "/bin/${file}")`).join('\n')}
 
-;; The page leaves what it knows about the browser's store here, one line: how
-;; much room the origin has and whether it promised to keep the files. A machine
-;; with no store keeps no such file, and then this prints nothing. The line has
-;; no newline of its own, and the prompt starts no row, so this ends it.
+;; The page supplies storage capacity and persistence when available.
+;; The store line has no trailing newline; finish it before the prompt.
 (if (file-exists? "/etc/store.txt") (begin (cat "/etc/store.txt") (newline)))
 ;; Start in the mounted home, even when it has no initialization script.
 ;; User initialization may deliberately choose another working directory.
 (if (directory? "/home") (change-directory "/home"))
+(define (edit) (run-file "/usr/util/edit"))
 ;; The user's optional session setup runs last, in the live session.
 (if (file-exists? "/home/init.lisp") (load "/home/init.lisp"))
 `;

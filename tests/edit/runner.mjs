@@ -6,6 +6,7 @@ import { resolve, relative } from 'node:path';
 import { COG_LIBRARY } from '../../src/cog/kernel.js';
 import { SEED_FILES } from '../../src/cog/programs.js';
 import { COG_UTILITIES } from '../../src/cog/utilities.js';
+import { MemoryProvider } from '../../src/fs/providers/memory.js';
 import { createRoot } from '../../src/fs/root.js';
 import { OPEN, SEEK } from '../../src/fs/status.js';
 import { TextDisplay } from '../../src/display/text.js';
@@ -139,7 +140,55 @@ if (!['model','files','editing','search','workspace','scale','syntax-scale'].inc
       return bytes;
     }finally{p.vfs.close(fd);}
   }
+  await check('system EDIT command returns the path, saves to the selected home and restores ownership', async () => {
+    const p = prompt(), owner = p.text.consoleInput;
+    const ready = () => p.text.inputActive && owner.selection === 0;
+    const editing = () => owner.selection === 2 && owner.text.context?.text === '' && p.rows()[24]?.includes('untitled');
+    try {
+      await p.until(ready);
+      await p.type('(cd "/tmp")');
+      await p.type('(guard (e (#t "ARITY-REFUSED")) (edit 1) #f)');
+      assert.ok(p.rows().includes('"ARITY-REFUSED"'), p.rows().join('\n'));
+      const oldHome = p.vfs.resolve('/home').mount.provider;
+      const home = new MemoryProvider();
+      p.vfs.remount('/home', home);
+      writeFixture(p, '/home/init.lisp', new TextEncoder().encode('(define mount-marker 713)'));
+      p.machine.kernel.requestHomeInit();
+      await p.until(ready);
+      await p.type('(list mount-marker (current-directory) (procedure? edit))');
+      assert.ok(p.rows().includes('(713 "/tmp" #t)'), p.rows().join('\n'));
+      await p.type('(edit)', false);
+      await p.until(editing);
+      owner.text.commit('new home', 3);
+      await p.until(() => owner.text.context?.text === 'new home');
+      p.press('F3', {shiftKey:true});
+      await p.until(() => owner.text.context !== null && owner.text.context.text !== 'new home');
+      const ctx = owner.text.context;
+      owner.replaceText(ctx, 0, ctx.text.length, '/home/selected.txt', 3);
+      await p.until(() => owner.text.context?.text === '/home/selected.txt');
+      p.press('Enter');
+      await p.until(() => owner.text.context?.text === 'new home' && p.rows()[24]?.includes('selected.txt'));
+      assert.equal(new TextDecoder().decode(readFixture(p, '/home/selected.txt')), 'new home');
+      assert.ok(oldHome.open('/selected.txt', OPEN.read) < 0);
+      p.press('q', {ctrlKey:true});
+      await p.until(ready);
+      assert.ok(p.rows().includes('"/usr/util/edit"'), p.rows().join('\n'));
+      assert.equal(p.text.consoleScreenActive, false);
+      await p.type('(edit)', false);
+      await p.until(editing);
+      p.machine.interrupt(); await p.until(ready);
+      await p.type('continue', false); await p.until(editing);
+      p.machine.interrupt(); await p.until(ready);
+      await p.type('abort');
+      assert.equal(p.text.consoleScreenActive, false);
+      assert.equal(owner.text.proxy, null);
+      await p.type('(not (ui-current-application))');
+      assert.ok(p.rows().includes('#t'), p.rows().join('\n'));
+    } finally { p.close(); }
+  });
   await check('compiled quiet load and headless interactive refusal',async()=>{
+    const refused = await transcript(['(procedure? edit)', '(guard (e (#t #t)) (edit) #f)'], true);
+    assert.equal(refused, '> #t\n> #t\n> ', refused);
     const output=await transcript(['(load "/usr/util/edit/init.lisp")',
       '(and (procedure? edit-run!) (not (ui-current-application)))',
       '(load "/home/physical-context.lisp")',

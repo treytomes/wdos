@@ -1380,6 +1380,36 @@ for (const compiled of [false, true]) {
       } finally { if ('close' in p) p.close(); }
     }
   });
+  await check(`${compiled ? 'compiled' : 'reference'}: home initialization retains system EDIT until overridden and resets on reboot`, async () => {
+    const plain = homeTree({ 'init.lisp': '(define ordinary-home 71)' });
+    for (let boot = 0; boot < 2; boot++) {
+      const options = { home: boot ? plain : homeTree({}), init: '/etc/init.lisp' };
+      const p = compiled ? workerPrompt(options) : prompt(options);
+      try {
+        await settleHome(p);
+        await p.type('(define system-edit edit)');
+        if (boot) {
+          // This minimal machine has no /usr/util/edit: the default must try the packaged path.
+          await p.type('(edit)');
+          assert.ok(p.rows().some(row => row.includes('file not found: /usr/util/edit')), p.rows().join('\n'));
+          continue;
+        }
+        for (const [home, expression, expected] of /** @type {const} */ ([
+          [plain, '(list ordinary-home (eq? edit system-edit))', '(71 #t)'],
+          [homeTree({ 'init.lisp': '(define (edit) 42)' }), '(list (edit) (eq? edit system-edit))', '(42 #f)'],
+          [homeTree({ 'init.lisp': '(define last-home 73)' }), '(list last-home (edit))', '(73 42)'],
+        ])) {
+          p.vfs.remount('/home', home);
+          p.machine.kernel.requestHomeInit?.();
+          await settleHome(p);
+          await p.type(expression);
+          assert.ok(p.rows().includes(expected), p.rows().join('\n'));
+        }
+        await p.type('(reboot)');
+        assert.equal(p.machine.host.rebooted, true);
+      } finally { if ('close' in p) p.close(); }
+    }
+  });
   await check(`${compiled ? 'compiled' : 'reference'}: home initialization warm queue preserves partial input and coalesces mounts`, async () => {
     const p = compiled ? workerPrompt() : prompt({ init: null });
     try {

@@ -246,7 +246,9 @@ the page. Everything else under `/` is rebuilt each time wdos starts.
 
 ### Write a source file, then load it
 
-wdos doesn't have a text editor yet. You can write a file from the prompt, or
+At the standard compiled prompt, type `(edit)` to open EDIT. Save your file
+under `/home` and quit to return to the prompt. You can also write a file from
+the prompt, or
 point `/home` at a folder on your computer with **Right Ctrl+O** and edit files
 there in your usual editor ([Chapter 4](04-source-files.md#getting-files-onto-the-machine)).
 This example writes a file from the prompt and loads it:

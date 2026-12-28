@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { MemoryProvider } from '../src/fs/providers/memory.js';
+import { createRoot } from '../src/fs/root.js';
+import { seedRoot } from '../src/fs/seed.js';
 import { typeLines } from './cog-transcripts.mjs';
 import { check, group, report } from './paces-fixtures.mjs';
 import { checkPackaging, checkRuntimeBytes } from './edit/packaging.mjs';
@@ -42,9 +45,40 @@ await check('invalid and unmatched EDIT runner arguments fail rather than skip',
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`${vm} system EDIT boot is lazy, respects home startup and leaves bare sessions alone`, async () => {
+    const absent = '(guard (e (#t #t)) edit-run! #f)';
+    for (const init of ['', '(define unrelated 42)', '(define saw-edit (procedure? edit)) (define (edit) 42)']) {
+      const files = init ? { '/home/init.lisp': init } : undefined;
+      const output = await typeLines([
+        '(procedure? edit)', absent,
+        init.includes('saw-edit') ? '(and saw-edit (= (edit) 42))' : init ? '(= unrelated 42)' : '(null? (directory-list "/home"))',
+        `(= (length (directory-list "/home")) ${init ? 1 : 0})`,
+      ], { compiled, boot: true, lib: true, files });
+      assert.equal(output, '> #t\n> #t\n> #t\n> #t\n> ', output);
+    }
+    const home = new MemoryProvider();
+    home._root.readonly = true;
+    const vfs = createRoot({ home });
+    const readOnly = await typeLines(['(procedure? edit)', absent], { compiled, boot: true, vfs });
+    assert.equal(readOnly, '> #t\n> #t\n> ', readOnly);
+    assert.equal(home._root.children.size, 0);
+    const bare = await typeLines(['(guard (e (#t #t)) edit #f)'], { compiled, lib: true });
+    assert.equal(bare, '> #t\n> ', bare);
+  });
+  await check(`${vm} system EDIT missing entry propagates error without a legacy fallback`, async () => {
+    for (const directory of [false, true]) {
+      const vfs = createRoot();
+      seedRoot(vfs, [['/home/util/edit/init.lisp', '(set! legacy-called #t)']]);
+      if (directory) seedRoot(vfs, [['/usr/util/edit/README.md', 'missing initializer']]);
+      const output = await typeLines(['(procedure? edit)', '(define legacy-called #f)', '(edit)',
+        '(run-file "/usr/util/edit")', 'legacy-called'], { compiled, boot: true, vfs });
+      const reason = directory ? 'run-file: file not found: /usr/util/edit/init.lisp' : 'file not found: /usr/util/edit';
+      assert.equal(output, `> #t\n> > error: ${reason}\n> error: ${reason}\n> #f\n> `, output);
+    }
+  });
   await check(`${vm} packaged EDIT quiet load preserves launcher/cwd and refuses system writes`, async () => {
     const output = await typeLines([
-      '(guard (e (#t #t)) edit #f)',
+      '(procedure? edit)',
       '(define (edit) 42)', '(define original-edit edit)', '(cd "/tmp")',
       '(load "/usr/util/edit/init.lisp")',
       '(require "/usr/util/edit/init.lisp")',

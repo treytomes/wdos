@@ -683,7 +683,7 @@ Host key defaults to Right Ctrl; **Host+O** chooses/reconnects home and
 **Host+C** interrupts. Host chords are captured before program input and never
 become key/text events. Busy programs, application reads, debugger/continuation
 prompts and half-typed lines are not interrupted or injected into by Save.
-This saves a session image, not an editor document; no editor Save API exists.
+This saves a session image, not an editor document. In EDIT use **F3** to save a document.
 The [isolated Host Save walkthrough](05-images.md#isolated-host-save-check)
 uses a separate memory-home compiled console and a custom prompt. Never test
 Restore in your working session. OS/browser-reserved chords and blocked

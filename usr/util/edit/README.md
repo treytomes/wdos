@@ -3,14 +3,18 @@
 EDIT is an optional Lisp console editor, inspired by MS-DOS Editor 2.0.
 It shares wdos's `console-ui`, editor, file and clipboard libraries.
 
-In the compiled console, explicitly run:
+At the standard compiled prompt, run:
 
 ```lisp
-(run-file "/usr/util/edit")
+(edit)
 ```
 
 `load` or `require` of `/usr/util/edit/init.lisp` only installs definitions.
-No global `edit`, `/bin/edit`, startup hook or home setting is installed.
+System startup defines `(edit)` before home initialization without loading EDIT.
+It delegates to `(run-file "/usr/util/edit")`, returning `"/usr/util/edit"` on Quit.
+A home override wins and survives a live home switch unless replaced. Reboot with
+an unrelated home to restore the default, or use the explicit `run-file` form.
+No `/bin/edit` or home file is installed. See [#61](https://github.com/treytomes/wdos/issues/61).
 Interactive use is compiled-only; the reference evaluator supports finite
 models with smaller scale workloads. Missing host capabilities refuse visibly.
 The utility is distributed as Lisp source, not a precompiled application.

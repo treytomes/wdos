@@ -11,20 +11,25 @@ letting the file distinguish that execution from loading or importing.
 ## Optional system utilities
 
 The EDIT text editor is bundled at **`/usr/util/edit`**, independently of your
-home folder. In the compiled console:
+home folder. At the standard compiled prompt, type:
 
 ```lisp
-(run-file "/usr/util/edit")
+(edit)
 ```
 
-It uses the shared editor and `console-ui` libraries. Save documents under
-`/home` or another permitted writable mount, never read-only `/usr`. Loading or
-requiring its `init.lisp` quietly installs definitions; directory `run-file`
-explicitly invokes `edit-run!`. Interactive editing is compiled-only;
-headless hosts refuse missing capabilities. It ships as Lisp source, without
-a `/bin/edit`, global `edit` launcher or startup hook. Any existing personal
-launcher is preserved, not automatically switched. Physical EDIT acceptance
-remains pending.
+The system defines this zero-argument command before optional `/home/init.lisp`.
+Boot does not load the editor or write to your home. Calling `(edit)` runs
+`(run-file "/usr/util/edit")` and returns `"/usr/util/edit"` after Quit.
+There is no fallback to an editor in your home. A personal definition of `edit`
+overrides the default. Switching homes in a live session retains the current
+binding unless the new initializer replaces it. Reboot with a non-overriding
+home to restore the default, or use the explicit `run-file` form directly.
+
+Save under `/home` or another writable mount, never read-only `/usr`. Loading
+or requiring the utility's `init.lisp` quietly installs definitions without
+launching the UI. Interactive editing requires the compiled console; headless
+hosts refuse missing capabilities. Bare sessions without startup do not install
+this command. Physical EDIT acceptance remains pending.
 
 The Bfxr-style sound workbench is bundled at **`/usr/util/bfxr`**, independently
 of your home folder. Its code and private support files are system-owned and
@@ -192,8 +197,8 @@ npm run paces -- --module cli
 
 ## Getting files onto the machine
 
-wdos doesn't have a built-in text editor yet. There are three ways to put a
-source file on the machine:
+Use `(edit)` at the standard compiled prompt to create a source file in `/home`.
+Here are three alternatives:
 
 1. **Point `/home` at a folder on your computer (recommended).** Press
    **Right Ctrl+O** or choose **choose a folder…** from the **/home** menu,
