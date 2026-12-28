@@ -63,7 +63,7 @@ jobs:
 
       - name: Test the desktop crate
         working-directory: src-tauri
-        run: cargo test --locked
+        run: cargo test --locked -- --test-threads=1 --nocapture
 
       # The same CLI a developer installs (TODO-TAURI.md, section 1). Already
       # installed from the cache, this answers at once.
@@ -110,6 +110,18 @@ jobs:
         run: cargo install tauri-cli --version 2.13.0 --locked
       - name: Build the Debian installer
         run: npm run tauri:build -- --bundles deb
+      - name: Check Debian metadata and WDOS notices
+        run: |
+          set -eu
+          set -- src-tauri/target/release/bundle/deb/*.deb
+          test "$#" -eq 1
+          test "$(dpkg-deb -f "$1" Version)" = "$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          test "$(dpkg-deb -f "$1" Homepage)" = https://github.com/treytomes/wdos
+          dpkg-deb -f "$1" Description | grep -F 'EDIT text editor'
+          dest=$(mktemp -d)
+          dpkg-deb -x "$1" "$dest"
+          cmp LICENSES/README.md "$dest/usr/share/doc/wdos/copyright"
+          cmp src-tauri/linux/io.github.treytomes.wdos.metainfo.xml "$dest/usr/share/metainfo/io.github.treytomes.wdos.metainfo.xml"
       - uses: actions/upload-artifact@v7
         with:
           name: wdos-ubuntu-${{ github.sha }}

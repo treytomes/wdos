@@ -119,7 +119,10 @@ try {
     assert.match(await readFile(join(out,'sw.js'),'utf8'),/src\/app\/boot-log\.js/u);
     assert.doesNotMatch(index,/session-save|disk-choose|public\/app\.js/u);
     assert.match(await readFile(join(out,'sw.js'),'utf8'),/Cross-Origin-Opener-Policy/u);
-    assert.match(await readFile(join(out,'notices.html'),'utf8'),/no licence yet/u);
+    const notices = await readFile(join(out,'notices.html'),'utf8');
+    assert.match(notices, /MIT License/u);
+    assert.match(notices, /Permission is hereby granted, free of charge/u);
+    assert.match(notices, /THE SOFTWARE IS PROVIDED/u);
   });
   await check('boot log bounds safe text, scrolls, retains failures and stops after readiness',()=>{
     class Element {

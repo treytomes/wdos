@@ -275,5 +275,4 @@ disagree with the checksummed source.
 
 ## License
 
-The project licence is not chosen yet. The font source is the project's own sheet,
-and the third-party notice file is [LICENSES/README.md](LICENSES/README.md).
+WDOS is licensed under the [MIT License](LICENSE). See [third-party notices](LICENSES/README.md) for component attribution and license terms.

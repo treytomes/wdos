@@ -1,6 +1,8 @@
 {
   "name": "wdos",
   "version": "0.1.0",
+  "license": "MIT",
+  "homepage": "https://github.com/treytomes/wdos",
   "description": "A browser-hosted DOS environment compiled to WebAssembly.",
   "type": "module",
   "main": "src/index.js",

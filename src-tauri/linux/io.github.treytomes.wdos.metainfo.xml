@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.treytomes.wdos</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>wdos</name>
+  <summary>Write Lisp programs and edit files in a virtual console</summary>
+  <description>
+    <p>Explore a Lisp-powered virtual operating environment with an interactive prompt, the EDIT text editor and a virtual filesystem. Mount a folder to work with your own source files.</p>
+    <p>Run programs that use graphics and sound, explore bundled examples and read the built-in manual.</p>
+  </description>
+  <developer_name>Trey Tomes</developer_name>
+  <launchable type="desktop-id">wdos.desktop</launchable>
+  <url type="homepage">https://github.com/treytomes/wdos</url>
+  <url type="bugtracker">https://github.com/treytomes/wdos/issues</url>
+  <releases>
+    <release version="0.1.1" date="2026-12-27" type="development"/>
+  </releases>
+</component>
