@@ -198,7 +198,7 @@ export async function getHostInfo() {
     runtime: 'browser',
     os: typeof navigator !== 'undefined' ? navigator.platform || 'web' : 'node',
     arch: 'wasm32',
-    version: '0.1.0',
+    version: '0.1.2',
   };
 }
 
