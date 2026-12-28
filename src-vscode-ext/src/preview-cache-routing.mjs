@@ -1,4 +1,5 @@
 // Host-owned routing; source writes are never an optional fallback.
+import { listingPages } from '../../src/fs/listing.js';
 import configurationModule from './preview-cache-config.js';
 const { cacheConfiguration, cacheName } = configurationModule;
 const order = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
@@ -48,12 +49,38 @@ export class PreviewCacheRouting {
     }
     return this.source.stat(path);
   }
-  async list(path) {
+  async listing(path) {
+    try {
+      const values = await this.list(path, true);
+      const rows = values.map(e => (e.kind === 'dir' ? 'd' : e.kind === 'file' ? 'f' : 'x') + e.name);
+      return { pages: listingPages(rows) };
+    } catch (error) {
+      if (error.code === 'ENOTDIR') return { kind: 'not-a-directory' };
+      if (error.code === 'ENOENT') return { kind: 'not-found' };
+      throw error;
+    }
+  }
+  async list(path, metadataOnly = false) {
     const route = this.#route(path);
     if (route.kind === 'directory') return this.store.list(this.context);
-    if (route.kind === 'file') throw new Error('Cache file is not a directory');
+    if (route.kind === 'file') {
+      if (metadataOnly) {
+        const present = (await this.store.list(this.context)).some(entry => entry.name === route.name);
+        throw Object.assign(new Error('Not a directory'), { code: present ? 'ENOTDIR' : 'ENOENT' });
+      }
+      throw new Error('Cache file is not a directory');
+    }
     let values;
-    try { values = await this.source.list(path); }
+    try {
+      if (!metadataOnly) values = await this.source.list(path);
+      else {
+        values = [];
+        for await (const page of this.source.listPages(path)) {
+          for (const row of page) values.push({name: row.slice(1), kind: row[0] === 'd' ? 'dir' : row[0] === 'f' ? 'file' : 'other'});
+          if (values.length > 4096) throw new Error('Preview listing limit');
+        }
+      }
+    }
     catch (error) {
       if (route.kind !== 'ancestor' || error.code !== 'ENOENT') throw error;
       values = [];

@@ -74,7 +74,7 @@ function filesystem(operation, path) {
   return new Promise((resolve, reject) => {
     const id = ++nextRequest;
     const timer = setTimeout(() => { pending.delete(id); reject(new Error('Preview filesystem request timed out')); }, 30000);
-    pending.set(id, { resolve, reject, timer, generation });
+    pending.set(id, { resolve, reject, timer, generation, pages: operation === 'listing' ? [] : null });
     post({ type: 'fs', generation, id, operation, path });
   });
 }
@@ -84,7 +84,7 @@ function cacheRequest(body, prepare = false) {
     return Promise.reject(new Error('Preview cache chunk exceeds 64 KiB'));
   return new Promise((resolve, reject) => {
     const id = ++nextRequest;
-    pending.set(id, { resolve, reject, generation });
+    pending.set(id, { resolve, reject, generation, cache: true, pages: body?.action === 'listing' ? [] : null });
     post({ type: prepare ? 'cache-prepare' : 'cache', generation, id, body });
   });
 }
@@ -153,6 +153,7 @@ async function boot() {
   } else {
     const refuse = () => Promise.reject(new Error('Development preview source is read-only'));
     const bridge = { stat: path => filesystem('stat', path), list: path => filesystem('list', path),
+      async *listPages(path) { yield* (await filesystem('listing', path)).pages; },
       read: path => filesystem('read', path), write: refuse, mkdir: refuse, remove: refuse };
     const entry = '/home' + (configuration.entry === '.' ? '' : '/' + configuration.entry);
     const home = cacheClient ? cacheHomeProvider(m.HostProvider, m.STATUS, m.OPEN, m.SEEK, cacheClient, bridge) : new m.HostProvider(bridge);
@@ -286,12 +287,25 @@ window.addEventListener('message', event => {
       if (value.online) progress.online = true;
     }
     else if (value.type === 'cache-status') { cacheStatus = value.cache; publish(); }
+    else if (value.type === 'ls-page') {
+      const wait = pending.get(value.id);
+      if (!wait?.pages || wait.generation !== generation) return;
+      if (value.index !== wait.pages.length || !Array.isArray(value.rows) || value.rows.length > 128 ||
+          value.done !== (value.rows.length === 0) || new TextEncoder().encode(JSON.stringify(value)).length > 65536) {
+        clearTimeout(wait.timer); pending.delete(value.id); wait.reject(new Error('Invalid listing response'));
+      } else if (!value.done) wait.pages.push(value.rows);
+      else {
+        clearTimeout(wait.timer); pending.delete(value.id);
+        const result = { pages: wait.pages };
+        wait.resolve(wait.cache ? { result } : result);
+      }
+    }
     else if (value.type === 'fs-result' || value.type === 'cache-result') {
       const wait = pending.get(value.id);
       if (!wait || wait.generation !== generation) return;
       clearTimeout(wait.timer); pending.delete(value.id);
       if (value.cache) cacheStatus = value.cache;
-      if (value.error) wait.reject(new Error(value.error)); else wait.resolve(value.result);
+      if (value.error) wait.reject(Object.assign(new Error(value.error), { kind: value.kind })); else wait.resolve(value.result);
     }
   } catch (error) { report(error.message); }
 });

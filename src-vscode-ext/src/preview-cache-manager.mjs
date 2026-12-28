@@ -77,7 +77,7 @@ export class PreviewCacheManager {
     catch (error) {
       // Ordinary noncache source metadata is not a managed-cache refusal.
       const s = this.#sessions.get(owner), directory = s?.directory;
-      const metadata = ['stat', 'list', 'mkdir', 'remove'].includes(message?.action);
+      const metadata = ['stat', 'list', 'listing', 'mkdir', 'remove'].includes(message?.action);
       if (!metadata || directory && (message.path === directory || message.path?.startsWith(directory + '/') ||
           directory.startsWith((message.path || '') + '/')))
         this.refusal(owner, generation, error);
@@ -116,7 +116,7 @@ export class PreviewCacheManager {
         busy: false, stage: null, bytes: null, offset: 0, written: 0, finished: false });
       return { token: id, ack };
     }
-    if (['stat', 'list', 'mkdir', 'remove'].includes(message.action)) {
+    if (['stat', 'list', 'listing', 'mkdir', 'remove'].includes(message.action)) {
       fields(message, ['action', 'path']);
       const task = Promise.resolve().then(() => s.routing[message.action](message.path));
       s.tasks.add(task);

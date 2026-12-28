@@ -35,6 +35,7 @@ const MODULES = [
   'paces-os.mjs',
   'paces-path.mjs',
   'paces-vfs.mjs',
+  'paces-ls-metadata.mjs',
   'paces-permissions.mjs',
   'paces-console.mjs',
   'paces-console-ui.mjs',

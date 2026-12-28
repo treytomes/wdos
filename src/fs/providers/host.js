@@ -40,6 +40,7 @@ import { extendBytes } from '../byte-storage.js';
  * @typedef {object} HostBridge
  * @property {(path: string, picker?:boolean) => Promise<{ name?: string, kind: string, size?: number, readonly?: boolean, identity?:string, modified_ms?:number }>} stat
  * @property {(path: string) => Promise<{ name: string, kind: string }[]>} list
+ * @property {(path:string,signal?:AbortSignal) => AsyncIterable<string[]>} [listPages] directory-only ls pages
  * @property {(path:string) => Promise<{name:string,kind:string}[]>} [pickerList] bounded at source, refuse on entry 257
  * @property {(path: string) => Promise<Uint8Array>} read
  * @property {(path: string, bytes: Uint8Array) => Promise<void>} write
@@ -177,6 +178,22 @@ export class HostProvider {
   get openHandles() {
     return this.#handles.size;
   }
+  /** @param {string} path @param {AbortSignal} [signal] */
+  async listing(path, signal) {
+    const target = relative(path);
+    try {
+      if (!this.#bridge.listPages) return STATUS.invalid;
+      const rows = [];
+      for await (const page of this.#bridge.listPages(target, signal)) {
+        if (signal?.aborted) return STATUS.invalid;
+        if (!Array.isArray(page) || !page.length || page.length > 128 ||
+            new TextEncoder().encode(JSON.stringify(page)).length > 65536) return STATUS.invalid;
+        rows.push(...page);
+      }
+      return rows;
+    } catch (error) { return hostStatus(error); }
+  }
+
   /** @param {string} path @param {boolean} listing */
   async picker(path, listing) {
     const target = relative(path);

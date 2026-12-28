@@ -570,6 +570,7 @@ export function createReplWorkerKernel(options) {
       // `continue` joins it rather than opening twice.
        if (waiting?.number === SYSCALL.read || waiting?.number === SYSCALL.open || waiting?.number === SYSCALL.graphics ||
            (waiting?.number===SYSCALL.control && host.fdDeviceIdentity(waiting.args[0] ?? -1)==='clipboard')) {
+        if (waiting.number === SYSCALL.open && waiting.args[0] === 65537) host.cancelListings();
         if (waiting.number === SYSCALL.read) host.cancelTerminalRead();
         waiting = null;
         Atomics.store(control, 1, STATUS.busy);

@@ -220,6 +220,21 @@ export class OpfsProvider {
     return id;
   }
 
+  /** @param {string} path @param {AbortSignal} [signal] */
+  async listing(path, signal) {
+    try {
+      let dir = this.#root;
+      for (const part of path.split('/').filter(Boolean)) dir = await dir.getDirectoryHandle(part);
+      const rows = [];
+      for await (const entry of dir.values()) {
+        if (signal?.aborted) return STATUS.invalid;
+        const kind = /** @type {{kind?:string}} */ (entry).kind;
+        rows.push((kind === 'directory' ? 'd' : kind === 'file' ? 'f' : 'x') + entry.name);
+      }
+      return rows;
+    } catch (error) { return nameOf(error) === 'TypeMismatchError' ? STATUS.notDirectory : statusOf(error); }
+  }
+
   /** @param {string} path @param {boolean} listing */
   async picker(path, listing) {
     let parent = this.#root;

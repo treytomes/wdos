@@ -316,10 +316,18 @@ class PreviewPanel {
         if (body.bytes && (!(body.bytes instanceof Uint8Array) || body.bytes.length > 65536))
           throw new Error('Cache byte payload exceeds 64 KiB');
         result = await this.cacheManager.request(this, message.generation, body);
+        if (body.action === 'listing' && result.result.pages) {
+          for (const packet of wire.listingPackets(message.generation, message.id, result.result.pages)) {
+            if (this.disposed || !this.activeVM || instance !== this.instance || message.generation !== this.cacheGeneration) return;
+            await this.panel.webview.postMessage(wire.encode(packet));
+          }
+          return;
+        }
         this.cache = this.cacheManager.status(this, message.generation);
       }
     } catch (failure) {
       if (message.type === 'cache') this.cacheManager.refusal(this, message.generation, failure);
+      if (message.body?.action === 'listing') result = undefined;
       error = 'Preview cache request refused'; this.log(failure.message);
     }
     finally {

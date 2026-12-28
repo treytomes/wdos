@@ -56,4 +56,16 @@ function packet(value) {
   if (new TextEncoder().encode(text).length > LIMIT) throw new Error('Preview packet exceeds 8 MiB');
   return text;
 }
-module.exports = { encode, decode, packet, LIMIT };
+// Reserve room for the complete envelope even with maximally escaped names.
+function* listingPackets(generation, id, pages) {
+  let index = 0;
+  for (const page of pages) {
+    for (let offset = 0; offset < page.length; offset += 120) {
+      const message = { type: 'ls-page', generation, id, index: index++, done: false, rows: page.slice(offset, offset + 120) };
+      if (new TextEncoder().encode(packet(message)).length > 65536) throw new Error('Listing envelope too large');
+      yield message;
+    }
+  }
+  yield { type: 'ls-page', generation, id, index, done: true, rows: [] };
+}
+module.exports = { encode, decode, packet, LIMIT, listingPackets };

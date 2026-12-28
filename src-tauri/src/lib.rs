@@ -532,14 +532,92 @@ fn picker_directory(root: &Path, path: &str, entries: fs::ReadDir) -> Result<Vec
     Ok(items)
 }
 
+// Private ls snapshots contain names and kinds, never handles to file payloads.
+fn ls_invalid() -> FsError { FsError::other("listing unavailable".into()) }
+
+// Anchor Unix names with ./ before the shared resolver strips leading
+// separators. A leading backslash is a literal filename byte on Unix.
+fn ls_resolve(root: &Path, path: &str) -> Result<PathBuf, FsError> {
+    #[cfg(unix)]
+    return resolve_scoped_path(root, &format!("./{}", path.trim_start_matches('/')));
+    #[cfg(not(unix))]
+    resolve_scoped_path(root, path)
+}
+
+fn ls_rows(root: &Path, path: &str) -> Result<Vec<String>, FsError> {
+    let target = ls_resolve(root, path)?;
+    let mut rows = Vec::new();
+    for entry in fs::read_dir(&target).map_err(|e| FsError::io("ls", &e))? {
+        let entry = entry.map_err(|_| ls_invalid())?;
+        let name = entry.file_name().into_string().map_err(|_| ls_invalid())?;
+        if name.len() > 255 || name.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
+            return Err(ls_invalid());
+        }
+        let kind = match entry.file_type() {
+            Ok(t) if t.is_dir() => 'd',
+            Ok(t) if t.is_file() => 'f',
+            Ok(t) if t.is_symlink() => {
+                let relative = format!("{}/{}", path.trim_end_matches('/'), name);
+                match ls_resolve(root, &relative).ok().and_then(|p| fs::metadata(p).ok()) {
+                    Some(m) if m.is_dir() => 'd',
+                    Some(m) if m.is_file() => 'f',
+                    _ => 'x',
+                }
+            }
+            _ => 'x',
+        };
+        rows.try_reserve(1).map_err(|_| ls_invalid())?;
+        rows.push(format!("{kind}{name}"));
+    }
+    rows.sort_unstable_by(|a,b| a[1..].cmp(&b[1..]));
+    Ok(rows)
+}
+
+// A final empty page terminates the ordered stream even for an empty folder.
+fn ls_send(rows: &[String], mut send: impl FnMut(String) -> bool) -> Result<(), FsError> {
+    let mut start = 0usize;
+    let mut seq = 0usize;
+    loop {
+        let mut end = rows.len().min(start.saturating_add(128usize));
+        loop {
+            let json = serde_json::to_string(&(seq, &rows[start..end])).map_err(|_| ls_invalid())?;
+            if json.len() <= 65536 {
+                if !send(json) { return Err(ls_invalid()); }
+                break;
+            }
+            if end <= start + 1 { return Err(ls_invalid()); }
+            end -= 1;
+        }
+        if end == start { return Ok(()); }
+        start = end;
+        seq += 1;
+    }
+}
+
 #[tauri::command]
 fn fs_list(
     scope: State<FsScope>,
     home: State<HomeDisk>,
     disk: Option<String>,
     path: String,
+    webview: tauri::Webview,
+    ls: Option<tauri::ipc::JavaScriptChannelId>,
     picker: Option<bool>,
 ) -> Result<Vec<FsEntry>, FsError> {
+    if let Some(id) = ls {
+        let channel: Channel<InvokeResponseBody> = id.channel_on(webview);
+        if picker == Some(true) { return Err(ls_invalid()); }
+        let result = (|| {
+            let root = root_of(&scope, &home, disk.as_deref())?;
+            let rows = ls_rows(&root, &path)?;
+            ls_send(&rows, |json| {
+                root_of(&scope, &home, disk.as_deref()).ok().as_ref() == Some(&root)
+                    && channel.send(InvokeResponseBody::Json(json)).is_ok()
+            })
+        })();
+        result.map_err(|e| FsError { kind: e.kind, message: "listing unavailable".into() })?;
+        return Ok(Vec::new());
+    }
     let root = root_of(&scope, &home, disk.as_deref())?;
     let target = resolve_scoped_path(&root, &path)?;
     let entries = fs::read_dir(&target).map_err(|e| FsError::io(&path, &e))?;
@@ -1448,6 +1526,60 @@ mod tests {
         fs::create_dir_all(dir.join("sub")).unwrap();
         fs::write(dir.join("sub/hello.txt"), "hi").unwrap();
         fs::canonicalize(dir).unwrap()
+    }
+
+    #[test]
+    fn ls_pages_are_sorted_and_bounded_on_the_wire() {
+        let root = make_temp_root("ls-pages");
+        for i in 0..1024 { fs::write(root.join(format!("entry-{i:04}")), b"").unwrap(); }
+        let rows = super::ls_rows(&root, "").unwrap();
+        assert_eq!(rows.len(), 1025);
+        assert_eq!(rows.last().unwrap(), "dsub");
+        assert!(super::ls_rows(&root, "sub/hello.txt").is_err());
+        for names in [rows, (0..257).map(|i| {
+            let mut row = String::from("f");
+            for bit in 0..255 { row.push(if bit < 9 && (i & (1 << bit)) != 0 { '"' } else { '\\' }); }
+            row
+        }).collect()] {
+            let mut all = Vec::<String>::new();
+            let mut index = 0;
+            super::ls_send(&names, |json| {
+                assert!(json.len() <= 65536);
+                let (seq, page): (usize, Vec<String>) = serde_json::from_str(&json).unwrap();
+                assert_eq!(seq, index);
+                if names.len() == 257 && seq == 0 { assert!(page.len() < 128); }
+                assert!(page.len() <= 128);
+                index += 1;
+                all.extend(page);
+                true
+            }).unwrap();
+            assert_eq!(all, names);
+            assert!(super::ls_send(&names, |_| false).is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ls_scoped_names_and_links() {
+        use std::os::unix::{ffi::OsStringExt, fs::symlink};
+        let root = make_temp_root("ls-links");
+        symlink(root.join("sub"), root.join("inside")).unwrap();
+        symlink(root.parent().unwrap(), root.join("outside")).unwrap();
+        symlink(root.join("absent"), root.join("broken")).unwrap();
+        assert_eq!(super::ls_rows(&root, "").unwrap(), vec!["xbroken", "dinside", "xoutside", "dsub"]);
+        assert!(super::ls_rows(&root, "outside").is_err());
+        fs::create_dir(root.join(r"\sub")).unwrap();
+        assert!(super::ls_rows(&root, r"\sub").unwrap().is_empty());
+        symlink(root.join("sub"), root.join(r"\alias")).unwrap();
+        assert!(super::ls_rows(&root, "").unwrap().contains(&String::from(r"d\alias")));
+        for name in [std::ffi::OsString::from_vec(vec![0xff]), std::ffi::OsString::from("a\nb")] {
+            let file = root.join(name);
+            fs::write(&file, b"").unwrap();
+            assert!(super::ls_rows(&root, "").is_err());
+            fs::remove_file(file).unwrap();
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import { deviceListing } from '../listing.js';
 /** Bounded per-Host raw DEFLATE/CRC sessions over ordinary binary ports. */
 import { Inflate } from '../inflate.js';
 import { OPEN, STATUS } from '../status.js';
@@ -17,6 +18,11 @@ export class InflateProvider {
     if (session) session.refs++;
     this.#handles.set(id,{kind,flags,offset:0,session}); return id;
   }
+  /** @param {string} path */
+  listing(path) {
+    return deviceListing(path.split('/').filter(Boolean), this.#sessions.keys(), ['config','data','output','status','error']);
+  }
+
   /** @param {string} path @param {number} [flags] */
   open(path,flags=OPEN.read) {
     if (!Number.isInteger(flags) || flags<1 || (flags&15)!==flags || !(flags&3)) return STATUS.invalid;

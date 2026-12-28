@@ -1,3 +1,4 @@
+import { deviceListing } from '../listing.js';
 /**
  * `/dev/proc`: native programs a person has allowed, as folders of files.
  * docs/fs.md, "The program device", is the design; this is it.
@@ -185,6 +186,13 @@ export class ProcProvider {
   /** @returns {number} how many runs are open */
   get openRuns() {
     return this.#runs.size;
+  }
+
+  /** @param {string} path */
+  listing(path) {
+    const parts = componentsOf(path);
+    if (!parts) return STATUS.invalid;
+    return deviceListing(parts, [...this.#runs.keys()].sort((a,b) => a-b), FILES);
   }
 
   /**

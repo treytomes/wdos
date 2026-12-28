@@ -1,3 +1,4 @@
+import { deviceListing } from '../listing.js';
 /**
  * `/dev/net`: any HTTP request as a folder of files, after Plan 9's webfs, and
  * a URL as a path for the common case. docs/fs.md, "The net device", is the
@@ -468,6 +469,19 @@ export class NetProvider {
     const rest = parts.slice(1).join('/');
     const scheme = LOOPBACK.test(host) ? 'http' : this.#scheme;
     return `${scheme}://${host}/${rest}`;
+  }
+
+  /** @param {string} path */
+  listing(path) {
+    const parts = componentsOf(path);
+    if (!parts) return STATUS.invalid;
+    if (parts[0] !== undefined && !reserved(parts[0])) {
+      const url = this.urlOf(path);
+      if (!url) return STATUS.invalid;
+      try { new URL(url); } catch { return STATUS.invalid; }
+      return STATUS.notDirectory;
+    }
+    return deviceListing(parts, [...this.#connections.keys()].sort((a,b) => a-b), FILES);
   }
 
   /**

@@ -97,6 +97,15 @@ export class DbProvider {
     return trimmed;
   }
 
+  /** @param {string} path */
+  async listing(path) {
+    const key = this.#keyOf(path);
+    if (key === undefined) return STATUS.notFound;
+    const keys = [...await this.#store.keys()].sort();
+    if (key === null) return keys.map(name => 'f' + name);
+    return keys.includes(key) ? STATUS.notDirectory : STATUS.notFound;
+  }
+
   /**
    * Open the device's root, or one record.
    *

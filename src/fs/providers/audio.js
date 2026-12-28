@@ -35,6 +35,11 @@ export class AudioProvider {
   state() { const state = this.backend.state(); if (state !== 'ready') this.cancel(); return state; }
   reconcile() { this.state(); }
   active() { let n = 0; for (const v of this.voices.values()) if (v.state === 1) n++; return n; }
+  /** @param {string} path */
+  listing(path) {
+    return path === '/' ? ['fdefault'] : path === '/default' ? STATUS.notDirectory : STATUS.notFound;
+  }
+
   /** @param {string} path local path @param {number} flags mode */
   open(path, flags) {
     flags ||= OPEN.read;

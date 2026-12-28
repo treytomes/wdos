@@ -322,6 +322,48 @@ export function fsBridge(disk = 'host') {
     safeExtraction: true,
     stat: (path, picker) => invokeNative('fs_stat', picker ? { disk, path, picker } : { disk, path }),
     list: (path = '') => invokeNative('fs_list', { disk, path }),
+    async *listPages(path, signal) {
+      const Channel = /** @type {any} */ (globalThis).__TAURI__?.core?.Channel;
+      if (typeof Channel !== 'function') throw new Error('listing channel unavailable');
+      const ls = new Channel();
+      /** @type {string[][]} */
+      const pages = [];
+      let ended = false, failed = false;
+      /** @type {() => void} */
+      let finish = () => {};
+      const complete = new Promise(resolve => { finish = () => resolve(true); });
+      ls.onmessage = (/** @type {unknown} */ value) => {
+        if (failed) return;
+        if (ended || !Array.isArray(value) || value.length !== 2 || value[0] !== pages.length ||
+            !Array.isArray(value[1]) || value[1].length > 128 ||
+            new TextEncoder().encode(JSON.stringify(value)).length > 65536) {
+          failed = true;
+          finish();
+        } else if (value[1].length === 0) {
+          ended = true;
+          finish();
+        } else pages.push(value[1]);
+      };
+      const abort = () => { failed = true; pages.length = 0; finish(); };
+      signal?.throwIfAborted();
+      signal?.addEventListener('abort', abort, { once: true });
+      let timer;
+      try {
+        const reply = await invokeNative('fs_list', { disk, path, ls });
+        if (!Array.isArray(reply) || reply.length) throw new Error('unexpected listing reply');
+        // Invoke completion may precede queued channel delivery.
+        // A completed native command cannot legitimately be producing more
+        // work. Bound the wait for its already queued terminal message.
+        if (!ended && !failed) timer = setTimeout(abort, 30000);
+        await complete;
+        if (failed || !ended) throw new Error('invalid listing page');
+        yield* pages;
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+        abort();
+      }
+    },
     pickerList: async path => {
       const entries = /** @type {{name:string,kind:string}[]} */ (await invokeNative('fs_list', { disk, path, picker: true }));
       if (entries.length > 256) throw new RangeError('too many picker entries');

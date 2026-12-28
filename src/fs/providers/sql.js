@@ -1,3 +1,4 @@
+import { deviceListing } from '../listing.js';
 /**
  * `/dev/sql`: SQLite as a folder of files, shaped like `/dev/net`'s connection
  * folders. docs/fs.md, "The database device: `/dev/sql`", is the design; this
@@ -339,6 +340,13 @@ export class SqlProvider {
   /** @returns {number} how many connections are open */
   get openConnections() {
     return this.#connections.size;
+  }
+
+  /** @param {string} path */
+  listing(path) {
+    const parts = componentsOf(path);
+    if (!parts) return STATUS.invalid;
+    return deviceListing(parts, [...this.#connections.keys()].sort((a,b) => a-b), FILES);
   }
 
   /**

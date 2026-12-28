@@ -1,3 +1,4 @@
+import { deviceListing } from '../listing.js';
 /** Per-Host ephemeral SHA-256 sessions, using ordinary bounded file I/O. */
 import { OPEN, SEEK, STATUS } from '../status.js';
 import { Sha256 } from '../sha256.js';
@@ -26,6 +27,14 @@ export class HashProvider {
     this.#handles.set(id, { kind, flags, offset: 0, session });
     return id;
   }
+  /** @param {string} path */
+  listing(path) {
+    if (path === '/') return ['dsha256'];
+    const parts = path.split('/').filter(Boolean);
+    if (parts.shift() !== 'sha256') return STATUS.notFound;
+    return deviceListing(parts, this.#sessions.keys(), ['data', 'digest']);
+  }
+
   /** @param {string} path @param {number} [flags] */
   open(path, flags = OPEN.read) {
     if (!Number.isInteger(flags) || flags < 1 || (flags & 15) !== flags || (flags & 3) === 0) return STATUS.invalid;
