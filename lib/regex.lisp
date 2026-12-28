@@ -45,7 +45,21 @@
           regexp-matches? regexp-search regexp-search-all regexp-fold
           regexp-replace regexp-replace-all regexp-split
           rx-match? rx-match-string rx-match-start rx-match-end rx-match-count
-          rx))
+           rx regexp-preflight regexp-bounded regexp-metadata))
+
+;; Only the opt-in bounded entry points select this guard. Existing readers
+;; retain their contracts; dynamic scope unwinds even after malformed input.
+(define %bounded-read-budget (make-parameter #f))
+(define (%bounded-read thunk)
+  (let ((budget (%bounded-read-budget)))
+    (if (not budget) (thunk)
+        (dynamic-wind
+          (lambda ()
+            (when (>= (vector-ref budget 1) (vector-ref budget 0))
+              (error "regexp-bounded: reader depth exceeds budget"))
+            (vector-set! budget 1 (+ 1 (vector-ref budget 1))))
+          thunk
+          (lambda () (vector-set! budget 1 (- (vector-ref budget 1) 1)))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Reading the tree: small tests and the one node the sequence makes
@@ -152,6 +166,8 @@
 
 ;; (parse-alt st text) -- a sequence, or several sequences joined by "|".
 (define (%parse-alt st text)
+  (%bounded-read (lambda () (%parse-alt-body st text))))
+(define (%parse-alt-body st text)
   (let loop ((parts (list (%parse-seq st text))))
     (if (and (eq? (%p-peek st) #\|) (not (%p-done? st)))
         (begin
@@ -206,6 +222,8 @@
 ;; (parse-spread-flag st text form) -- the flag, and the rest of the group
 ;; wrapped in what it says.
 (define (%parse-spread-flag st text form)
+  (%bounded-read (lambda () (%parse-spread-flag-body st text form))))
+(define (%parse-spread-flag-body st text form)
   (let ((length (car (cdr (cdr (cdr form))))))
     (%p-advance-n! st length)
     (%flag-node (car form)
@@ -505,6 +523,8 @@
     (%seq-node (map (lambda (f) (%rx-form f counter)) forms))))
 
 (define (%rx-form form counter)
+  (%bounded-read (lambda () (%rx-form-body form counter))))
+(define (%rx-form-body form counter)
   (cond ((string? form)
          (%seq-node (map (lambda (c) (list 'chr c)) (string->list form))))
         ((char? form) (list 'chr form))
@@ -1138,6 +1158,148 @@ Answers the compiled pattern for text, such as \"(\\\\d{4})-(\\\\d{2})\".
 A pattern that cannot be read is an error that says what is wrong and where."
   (if (not (string? text)) (error "regexp: not a string" text))
   (regexp-compile (%parse-pattern text)))
+
+;;; Opt-in bounded declaration APIs. The first stage counts source data and
+;;; parses under a reader-depth guard; the second counts the expanded program
+;;; arithmetically. No emitter is acquired until both stages have passed.
+(define %bounded-defaults
+  '((source-scalars . 2048) (source-nodes . 4096) (depth . 32)
+    (instructions . 4096) (captures . 32)))
+
+(define (%bounded-limits arguments)
+  (when (> (length arguments) 1) (error "regexp-bounded: expected at most one limits alist"))
+  (let ((out (map (lambda (p) (cons (car p) (cdr p))) %bounded-defaults))
+        (seen '()) (limits (if (null? arguments) '() (car arguments))))
+    (let loop ((tail limits) (n 0))
+      (unless (null? tail)
+        (unless (and (pair? tail) (< n 5))
+          (error "regexp-bounded: limits must be a proper alist of at most five keys"))
+        (let* ((entry (car tail)) (key (and (pair? entry) (car entry)))
+               (slot (and (symbol? key) (assq key out))) (value (and slot (cdr entry))))
+          (unless slot (error "regexp-bounded: unknown limit key"))
+          (when (memq key seen) (error "regexp-bounded: duplicate limit key"))
+          (unless (and (exact-integer? value)
+                       (<= (if (memq key '(source-scalars captures)) 0 1) value)
+                       (<= value (case key ((depth) 64) ((captures) 256) (else 65536))))
+            (error "regexp-bounded: invalid limit value"))
+          (set-cdr! slot value) (set! seen (cons key seen)))
+        (loop (cdr tail) (+ n 1))))
+    out))
+
+(define (%bounded-source source limits)
+  ;; Copy only declared pattern data,never procedures/records/ports. Flat cdrs
+  ;; are iterated rather than adding reader nesting; node quota terminates cycles.
+  (let ((nodes 0) (scalars 0) (depth-limit (cdr (assq 'depth limits))))
+    (define (node!)
+      (set! nodes (+ nodes 1))
+      (when (> nodes (cdr (assq 'source-nodes limits)))
+        (error "regexp-bounded: source nodes exceed budget (or data is cyclic)")))
+    (define (text! size)
+      (set! scalars (+ scalars size))
+      (when (> scalars (cdr (assq 'source-scalars limits)))
+        (error "regexp-bounded: source scalars exceed budget")))
+    (define (copy value depth)
+      (when (> depth depth-limit) (error "regexp-bounded: source depth exceeds budget"))
+      (cond
+        ((pair? value)
+         (let loop ((tail value) (out '()))
+           (cond ((null? tail) (node!) (reverse out))
+                 ((not (pair? tail)) (error "regexp-bounded: source must contain proper lists"))
+                 (else (node!) (loop (cdr tail) (cons (copy (car tail) (+ depth 1)) out))))))
+        ((string? value) (node!) (text! (string-length value)) (string-copy value))
+        ((symbol? value) (node!) (text! (string-length (symbol->string value))) value)
+        ((char? value) (node!) (text! 1) value)
+        ((or (null? value) (boolean? value)
+             (and (exact-integer? value) (<= 0 value 1000))) (node!) value)
+        (else (error "regexp-bounded: expected plain pattern data"))))
+    (unless (or (string? source) (null? source) (pair? source))
+      (error "regexp-bounded: expected pattern text or a list of rx forms"))
+    (let ((owned (copy source 0))) (vector owned scalars nodes))))
+
+(define (%bounded-tree-info tree limits)
+  (let ((cap (cdr (assq 'instructions limits))) (groups 0) (deepest 0))
+    (define (add a b) (min (+ cap 1) (+ a b)))
+    (define (multiply a b) (min (+ cap 1) (* a b)))
+    (define (walk value depth nocase? dotall?)
+      (when (> depth (cdr (assq 'depth limits)))
+        (error "regexp-bounded: tree depth exceeds budget"))
+      (set! deepest (max deepest depth))
+      (let ((cost
+        (cond
+          ((symbol? value) 1)
+          ((not (pair? value)) (error "regexp-bounded: invalid parsed tree"))
+          ((memq (car value) '(chr set nset)) 1)
+          ((eq? (car value) 'not)
+           ;; Some syntactically valid rx forms cannot negate a single class.
+           ;; Validate this before emission,including dotall's transformation.
+           (%negate-spec (if dotall? (%dotall-tree (cadr value)) (cadr value)) nocase?)
+           1)
+          ((memq (car value) '(seq alt))
+           (let loop ((parts (cdr value)) (out 0))
+             (if (null? parts) out
+                 (loop (cdr parts) (add out
+                   (add (walk (car parts) (+ depth 1) nocase? dotall?)
+                        (if (and (eq? (car value) 'alt) (pair? (cdr parts))) 2 0)))))))
+          ((eq? (car value) 'group)
+           (set! groups (+ groups 1))
+           (when (> groups (cdr (assq 'captures limits)))
+             (error "regexp-bounded: captures exceed budget"))
+           (add 2 (walk (%group-body value) (+ depth 1) nocase? dotall?)))
+          ((eq? (car value) 'rep)
+           (let* ((body (walk (cadr value) (+ depth 1) nocase? dotall?))
+                  (lo (caddr value)) (hi (cadddr value)) (exact (multiply body lo)))
+             (if hi (add exact (multiply (- hi lo) (add body 1)))
+                 (add exact (add body 2)))))
+          ((memq (car value) '(nocase case dotall))
+           (walk (cadr value) (+ depth 1)
+                 (case (car value) ((nocase) #t) ((case) #f) (else nocase?))
+                 (or dotall? (eq? (car value) 'dotall))))
+          (else (error "regexp-bounded: unsupported parsed tree")))))
+        ;; Saturate here rather than rejecting an oversized child: an enclosing
+        ;; exact-zero repeat emits none of that child's instructions.
+        cost))
+    (let ((instructions (add (walk tree 1 #f #f) 1)))
+      (when (> instructions cap) (error "regexp-bounded: expanded instructions exceed budget"))
+      (vector instructions groups deepest))))
+
+(define (%bounded-analyze source arguments)
+  (let* ((limits (%bounded-limits arguments)) (owned (%bounded-source source limits))
+         (tree (parameterize ((%bounded-read-budget (vector (cdr (assq 'depth limits)) 0)))
+                 (if (string? (vector-ref owned 0)) (%parse-pattern (vector-ref owned 0))
+                     (%rx-tree (vector-ref owned 0)))))
+         (info (%bounded-tree-info tree limits)) (names (%collect-names tree)))
+    (vector tree
+      (list (cons 'captures (vector-ref info 1))
+            (cons 'names (map (lambda (p) (cons (car p) (cdr p))) names))
+            (cons 'instructions (vector-ref info 0)) (cons 'depth (vector-ref info 2))
+            (cons 'source-scalars (vector-ref owned 1)) (cons 'source-nodes (vector-ref owned 2))))))
+
+(define (regexp-preflight source . arguments)
+  "(regexp-preflight source [limits])
+Validate pattern text or a proper list of quoted rx forms without emitting a program.
+Return owned plain captures,names,instructions,depth,source-scalars/source-nodes.
+Limits: partial alist; defaults2048 source scalars,4096 nodes,depth32,4096 expanded
+instructions,32 captures. Source/node/instruction maxima65536,depth64,captures256.
+Reject malformed/cyclic data and excessive nested repetition before allocation.
+No eval,match,cache or compiled pattern is returned; match input/rule count remain caller bounds."
+  (vector-ref (%bounded-analyze source arguments) 1))
+
+(define (regexp-bounded source . arguments)
+  "(regexp-bounded source [limits])
+Preflight text or quoted rx forms,then compile once into an ordinary regexp.
+Same budgets/metadata as regexp-preflight; no program emission on refusal.
+Existing regexp/rx entry points and matching semantics are unchanged."
+  (let ((analyzed (%bounded-analyze source arguments)))
+    (regexp-compile (vector-ref analyzed 0))))
+
+(define (regexp-metadata re)
+  "(regexp-metadata re)
+Return owned plain captures,names (name . one-based index) and instructions.
+Does not match,recompile,expose private records or mutate the regexp."
+  (unless (%regexp? re) (error "regexp-metadata: not a regexp"))
+  (list (cons 'captures (%regexp-groups re))
+        (cons 'names (map (lambda (p) (cons (car p) (cdr p))) (%regexp-names re)))
+        (cons 'instructions (vector-length (%regexp-program re)))))
 
 (define (regexp-quote text)
   "(regexp-quote text)
