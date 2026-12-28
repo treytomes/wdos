@@ -81,3 +81,37 @@ jobs:
             src-tauri/target/release/bundle/nsis/*-setup.exe
             src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error
+
+  ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libglib2.0-dev-bin libwayland-dev patchelf
+      - run: npm ci
+      - name: Assemble the site before compiling the desktop crate
+        run: npm run atlas && npm run site
+      - name: Test the desktop crate
+        working-directory: src-tauri
+        run: cargo test --locked
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version 2.13.0 --locked
+      - name: Build the Debian installer
+        run: npm run tauri:build -- --bundles deb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wdos-ubuntu-${{ github.sha }}
+          path: src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
