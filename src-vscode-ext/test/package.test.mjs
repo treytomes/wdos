@@ -112,3 +112,10 @@ test('bundled notebook executes shared cells with frozen runtime and separate ou
     assert.deepEqual([png.width, png.height], [8, 8]);
   } finally { await session.stop(); }
 });
+
+test('packaged preview cache router resolves listing metadata inside the bundled runtime', async () => {
+  const source = await fs.readFile(new URL('../dist/preview-cache-routing.mjs', import.meta.url), 'utf8');
+  assert.match(source, /from '\.\.\/runtime\/src\/fs\/listing\.js'/u);
+  const { PreviewCacheManager } = await import('../dist/preview-cache-manager.mjs');
+  assert.equal(typeof PreviewCacheManager, 'function');
+});

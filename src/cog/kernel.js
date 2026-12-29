@@ -784,6 +784,7 @@ export function createCogKernel(options = {}) {
     },
     interrupt(host) {
       if (state === null || !state.waiting) return false;
+      if (host.cancelListings()) { state.files.interruptListing(); return true; }
       if (host.cancelFrameWait()) { state.files.interruptFrame(); return true; }
       if (host.cancelConsoleEventRead()) { state.files.interruptEvent(); return true; }
       if (host.cancelBitmapFiles()) { state.files.interruptBitmap(); return true; }

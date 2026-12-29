@@ -5437,6 +5437,11 @@
   (let* ((path (%machine-path name)) (fd (%open-file path)) (base (if (%pair? at) (%car at) %read-at)))
     (%read-raw-fd who name fd base)))
 
+(define (%ls-text path)
+  (let* ((name (%machine-path (%string "directory-list" path)))
+         (fd (%syscall 8 (%stage-path name) 65537 0 0)))
+    (%memory-utf8 %read-at (%read-raw-fd "directory-list" name fd %read-at))))
+
 (define (%picker-data path listing)
   (let* ((name (%machine-path (%string "picker" path)))
          (fd (%syscall 8 (%stage-path name) (if listing 32769 16385) 0 0)))

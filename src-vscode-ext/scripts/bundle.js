@@ -65,7 +65,9 @@ async function main() {
     for (const name of ['notebook-images.mjs', 'notebook-server.mjs', 'notebook-session.mjs', 'notebook-format.js', 'package-server.mjs', 'package-analysis.mjs', 'test-runner.cjs', 'preview-server.mjs', 'preview-wire.js', 'preview-cache-config.js', 'preview-cache-admission.mjs', 'preview-cache-store.mjs', 'preview-cache-codec.mjs', 'project.js', 'project-execution.mjs', 'runtime.mjs', 'node-worker.mjs', 'language.mjs', 'semantics.mjs', 'server.mjs', 'debug-session.mjs', 'debug-server.mjs', 'source-worker.mjs', 'source-pool.mjs', 'analysis-queue.mjs', 'toolchain.mjs', 'memory-quota.mjs', 'builtins.js'])
       fs.copyFileSync(path.join(root, 'src', name), path.join(dist, name));
     // Shared Node helpers live in the verified runtime tree in a package.
-    fs.copyFileSync(path.join(root, 'src/preview-cache-routing.mjs'), path.join(dist, 'preview-cache-routing.mjs'));
+    fs.writeFileSync(path.join(dist, 'preview-cache-routing.mjs'),
+      fs.readFileSync(path.join(root, 'src/preview-cache-routing.mjs'), 'utf8')
+        .replace('../../src/fs/listing.js', '../runtime/src/fs/listing.js'));
     const managerFile = path.join(dist, 'preview-cache-manager.mjs');
     fs.writeFileSync(managerFile, fs.readFileSync(path.join(root, 'src/preview-cache-manager.mjs'), 'utf8')
       .replace('../../src/node/disk.mjs', '../runtime/src/node/disk.mjs'));

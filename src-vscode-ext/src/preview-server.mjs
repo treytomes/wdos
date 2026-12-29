@@ -78,13 +78,32 @@ export class PreviewVM {
   async fs(message) {
     const generation = this.generation;
     if (this.mode !== 'development' || message.generation !== generation || typeof message.path !== 'string' ||
-      message.path.length > 4096 || !['read', 'stat', 'list'].includes(message.operation) || !Number.isSafeInteger(message.id))
+      message.path.length > 4096 || !['read', 'stat', 'list', 'listing'].includes(message.operation) || !Number.isSafeInteger(message.id))
       throw new Error('Preview filesystem request refused');
     if (this.pending >= 16 || message.operation === 'read' && this.reads >= 2) throw new Error('Preview filesystem queue is full');
     this.pending++; if (message.operation === 'read') this.reads++;
     const signal = this.abort?.signal;
     try {
       const bridge = diskBridge(this.source); // Always read-only; no writer API.
+      if (message.operation === 'listing') {
+        try {
+          const pages = []; let count = 0;
+          for await (const page of bridge.listPages(message.path)) {
+            count += page.length;
+            if (count > 4096) throw new Error('Preview listing limit');
+            pages.push(page);
+          }
+          for (const packet of wire.listingPackets(generation, message.id, pages)) {
+            if (generation !== this.generation || signal?.aborted) return;
+            this.send(packet);
+          }
+        } catch (error) {
+          if (generation === this.generation && !signal?.aborted)
+            this.send({ type: 'fs-result', generation, id: message.id, error: 'Listing refused',
+              kind: error.code === 'ENOTDIR' ? 'not-a-directory' : error.code === 'ENOENT' ? 'not-found' : 'invalid' });
+        }
+        return;
+      }
       const result = message.operation === 'read' ? await bridge.read(message.path, { signal })
         : await bridge[message.operation](message.path);
       if (Array.isArray(result) && result.length > 4096) throw new Error('Preview directory exceeds 4096 entries');

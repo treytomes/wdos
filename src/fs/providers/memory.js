@@ -151,6 +151,14 @@ export class MemoryProvider {
   /** Plain entries, no symlink operations; callers must reserve a fresh tree. */
   get safeExtraction() { return true; }
 
+  /** @param {string} path */
+  listing(path) {
+    const node = nodeAt(this._root, path);
+    if (!node) return STATUS.notFound;
+    if (node.kind !== 'directory') return STATUS.notDirectory;
+    return Array.from(node.children, ([name,child]) => (child.kind === 'directory' ? 'd' : 'f') + name);
+  }
+
   /** @param {string} path @param {boolean} listing */
   picker(path, listing) {
     const node = nodeAt(this._root, path);

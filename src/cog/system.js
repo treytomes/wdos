@@ -412,6 +412,10 @@ export class HostFiles {
           if (pcm !== null && entry.answer > 0) this.#audioTransferOffset += entry.answer;
           return entry.answer;
         }
+        if (this.#listingInterrupted && number === SYSCALL.open && second === 65537) {
+          this.#listingInterrupted = false;
+          throw new Interrupt('interrupted');
+        }
         const settled = this.#host.syscall(number, first, second, third, fourth);
         if (settled === STATUS.pending) throw new Pending();
         entry.answer = settled;
@@ -726,11 +730,11 @@ export class HostFiles {
     return fd;
   }
 
-  /** @param {string} path @param {boolean} listing */
-  picker(path, listing) {
+  /** @param {string} path @param {number} mode */
+  metadata(path, mode) {
     this.flushConsole();
     const full = this.resolve(path);
-    const fd = this.#open(full, listing ? 32769 : 16385);
+    const fd = this.#open(full, mode);
     const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
     let text = '';
     for (;;) {
@@ -801,6 +805,8 @@ export class HostFiles {
   clearConsole() {
     this.consoleControl(CONSOLE_CONTROL.clear, new Uint8Array(0));
   }
+  #listingInterrupted = false;
+  interruptListing() { this.#listingInterrupted = true; }
   interruptClipboard() { this.#clipboardInterrupted=true; }
   /** Entire finite operation reserves before effects; ordinary reply journal,
    * no clipboard cache, private fd or authority escapes into Lisp.
@@ -1981,7 +1987,9 @@ export function installSystem(interp, files) {
     guarded('change-directory', () => new MString(files.changeDirectory(path('change-directory', p)))),
   );
   interp.primitive('%picker-data', 2, 2, ([p, listing]) =>
-    guarded('picker', () => new MString(files.picker(path('picker', p), listing !== false))));
+    guarded('picker', () => new MString(files.metadata(path('picker', p), listing !== false ? 32769 : 16385))));
+  interp.primitive('%ls-text', 1, 1, ([p]) =>
+    guarded('directory-list', () => new MString(files.metadata(path('directory-list', p), 65537))));
   interp.primitive('directory-list', 1, 1, ([p]) =>
     guarded('directory-list', () => list(files.list(path('directory-list', p)).map((name) => new MString(name)))),
   );

@@ -91,6 +91,11 @@ export class PreviewCacheClient {
 // generic directory/source semantics. Private file handles never buffer writes.
 export function cacheHomeProvider(HostProvider, STATUS, OPEN, SEEK, client, sourceBridge) {
   const bridge = { ...sourceBridge,
+    async *listPages(path) {
+      const answer = await client.metadata('listing', path);
+      if (answer.kind) throw { kind: answer.kind };
+      yield* answer.pages;
+    },
     stat: path => client.metadata('stat', path), list: path => client.metadata('list', path),
     mkdir: path => client.metadata('mkdir', path), remove: path => client.metadata('remove', path) };
   return new class extends HostProvider {

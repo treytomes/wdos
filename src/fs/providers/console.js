@@ -113,6 +113,11 @@ export class ConsoleProvider {
     return handle;
   }
 
+  /** @param {string} path */
+  listing(path) {
+    return path === '/' ? this.#names.map(name => 'f' + name) : this.#set.has(path.slice(1)) ? STATUS.notDirectory : STATUS.notFound;
+  }
+
   /**
    * Open one of the devices, or the directory above them.
    *

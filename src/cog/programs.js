@@ -40,11 +40,7 @@ Displays each item, a space between two, then ends the line."
 Lists the names in directory, or in the current directory, one to a line. A
 directory's name ends in /."
   (let ((dir (if (null? directory) (current-directory) (car directory))))
-    (for-each (lambda (name)
-                (display name)
-                (if (directory? (string-append dir "/" name)) (display "/"))
-                (newline))
-              (directory-list dir))
+    (display (%ls-text dir))
     (if #f #f)))
 `,
 

@@ -198,3 +198,27 @@ test('preview filesystem is read-only, confined and production-denied', async ()
     assert.equal(await fs.readFile(resolve(folder, 'data.txt'), 'utf8'), 'data');
   } finally { await vm.stop(); await fs.rm(folder, { recursive: true }); }
 });
+
+test('ls metadata: preview source uses ordered bounded envelopes and refuses production', async () => {
+  const folder = await temporaryDirectory('wdos-preview-ls-');
+  const sent = [];
+  const vm = new PreviewVM({ root: defaultRoot, source: folder, send: m => sent.push(m) });
+  vm.generation = 1;
+  try {
+    for (let i = 0; i < 257; i++) await fs.mkdir(resolve(folder, 'folder-' + i));
+    const request = { type: 'fs', generation: 1, id: 1, path: '', operation: 'listing' };
+    await vm.fs(request);
+    assert.ok(sent.length >= 4);
+    const rows = [];
+    for (const [i, m] of sent.entries()) {
+      assert.equal(m.index, i);
+      assert.equal(m.done, i === sent.length - 1);
+      assert.ok(Buffer.byteLength(JSON.stringify(m)) <= 65536);
+      assert.ok(m.rows.length <= 128);
+      rows.push(...m.rows);
+    }
+    assert.deepEqual(rows, (await fs.readdir(folder)).map(n => 'd' + n));
+    vm.mode = 'production';
+    await assert.rejects(vm.fs(request), /refused/);
+  } finally { await vm.stop(); await fs.rm(folder, { recursive: true }); }
+});

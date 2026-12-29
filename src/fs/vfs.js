@@ -14,6 +14,7 @@
 
 import { MemoryProvider, objectId } from './providers/memory.js';
 import { expandHome, normalize } from './path.js';
+import { listingPages } from './listing.js';
 import { OPEN, STATUS } from './status.js';
 import { ConsoleProvider, DEVICES } from './providers/console.js';
 import { AudioProvider } from './providers/audio.js';
@@ -32,6 +33,7 @@ import { ToastProvider } from './providers/toast.js';
  * number or the promise of one and never a half-registered handle.
  *
  * @typedef {object} Provider
+ * @property {(path:string, signal?:AbortSignal) => number|string[]|Promise<number|string[]>} [listing] private typed ls snapshot or status
  * @property {(path:string, listing:boolean) => string|string[]|Promise<string|string[]>} [picker] private metadata, no content reads
  * @property {(path: string, flags: number) => number | Promise<number>} open
  * @property {(handle: number) => number | Promise<number>} close
@@ -86,6 +88,8 @@ export class Vfs {
     /** @type {WeakMap<ToastProvider,ToastProvider>} */ this._toasts=new WeakMap();
     /** @type {Map<number, { mount: Mount, handle: number, flags: number, writable: boolean }>} */
     this._handles = new Map();
+    /** @type {WeakMap<Provider, () => boolean>} */
+    this._listingChecks = new WeakMap();
     this._handleCount = { value: 0 };
     /** @type {(() => void) | null} */
     this._consoleClear = null;
@@ -300,16 +304,66 @@ export class Vfs {
 
   /**
    * @param {string} path absolute or relative path
+   * @param {AbortSignal} [signal] only for private listings
    * @param {number} flags bits from {@link import('./status.js').OPEN}
    * @returns {number | Promise<number>} a VFS handle, a negative status, or the
    *   handle arriving after a provider that cannot answer at once
    */
-  open(path, flags) {
+  open(path, flags, signal = undefined) {
     const found = this.locate(path);
     if ('status' in found) return found.status;
 
     let { mount } = found.resolution;
     const { path: providerPath } = found.resolution;
+    if (flags === 65537) {
+      if (this._restricted && mount.provider instanceof HashProvider) {
+        const source = mount.provider;
+        if (!this._hashes.has(source)) this._hashes.set(source, source.forHost());
+      }
+      if (this._restricted && mount.provider instanceof InflateProvider) {
+        const source = mount.provider;
+        if (!this._inflaters.has(source)) this._inflaters.set(source, source.forHost());
+      }
+      const source = mount.provider;
+      const owner = (source instanceof HashProvider ? this._hashes.get(source) :
+        source instanceof InflateProvider ? this._inflaters.get(source) : undefined) ?? source;
+      const original = mount;
+      const generation = this._mounts.slice();
+      const current = () => !signal?.aborted && generation.length === this._mounts.length &&
+        generation.every((m,i) => this._mounts[i] === m);
+      /** @param {string[]|number} result */
+      const snapshot = result => {
+        if (!current()) return STATUS.invalid;
+        if (typeof result === 'number') return result < 0 ? result : STATUS.invalid;
+        const chunks = [];
+        for (const page of listingPages(result)) {
+          chunks.push(page.map(row => {
+            const name = row.slice(1);
+            const child = this.resolve(`${path}/${name}`)?.mount;
+            const directory = child && child !== original ? Boolean(child.provider.listing) : row[0] === 'd';
+            return name + (directory ? '/\n' : '\n');
+          }).join(''));
+        }
+        const provider = new MemoryProvider();
+        this._listingChecks.set(provider, current);
+        const fd = provider.open('/listing', OPEN.create | OPEN.write);
+        if (fd < 0) return fd;
+        const bytes = new TextEncoder().encode(chunks.join(''));
+        const written = provider.write(fd, bytes);
+        provider.close(fd);
+        if (written !== bytes.length) return STATUS.noSpace;
+        return this._adopt({ path: original.path, provider }, provider.open('/listing'), OPEN.read, false);
+      };
+      try {
+        if (!owner.listing) {
+          if (original.provider instanceof ClipboardProvider) return ['/', '/text'].includes(providerPath) ? STATUS.notDirectory : STATUS.notFound;
+          if (original.provider instanceof ToastProvider) return providerPath === '/' ? STATUS.notDirectory : STATUS.notFound;
+          return STATUS.invalid;
+        }
+        const answer = owner.listing(providerPath, signal);
+        return answer instanceof Promise ? answer.then(snapshot).catch(() => STATUS.invalid) : snapshot(answer);
+      } catch { return STATUS.invalid; }
+    }
     if (flags === 16385 || flags === 32769) {
       const listing = flags === 32769, original = mount;
       /** @param {string|string[]} result */
@@ -427,6 +481,12 @@ export class Vfs {
     return STATUS.ok;
   }
 
+  /** @param {number} handle listing delivery and subsequent reads must use the same mount */
+  listingCurrent(handle) {
+    const open = this._handles.get(handle);
+    return !!open && (this._listingChecks.get(open.mount.provider)?.() ?? true);
+  }
+
   /**
    * @param {number} handle an open VFS handle
    * @param {Uint8Array} buffer destination, whose length is the capacity
@@ -435,6 +495,7 @@ export class Vfs {
   read(handle, buffer) {
     const open = this._handles.get(handle);
     if (!open) return STATUS.badHandle;
+    if (!this.listingCurrent(handle)) { this.close(handle); return STATUS.invalid; }
     return open.mount.provider.read(open.handle, buffer);
   }
 

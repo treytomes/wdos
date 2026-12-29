@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'e430f65b0963';
+const VERSION = '2612025d39b3';
 const CACHE = `wdos-${VERSION}`;
 
 // What another app shares with the installed app (the manifest's
@@ -303,6 +303,7 @@ const PRECACHE = [
   './src/display/sprite.js',
   './src/display/text.js',
   './src/display/tile.js',
+  './src/fs/listing.js',
   './src/fs/path.js',
   './src/fs/sha256.js',
   './src/fs/byte-storage.js',

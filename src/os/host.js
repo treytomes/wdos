@@ -164,6 +164,8 @@ export class Host {
      * @type {Map<string, { settled: boolean, result: number, deliver: ((result: number) => void) | null }>}
      */
     this._inFlight = new Map();
+    /** @type {Map<string, AbortController>} */
+    this._listings = new Map();
     this._bootedAt = now();
     this._realTime = 0;
     this._frame = 0;
@@ -715,6 +717,23 @@ export class Host {
     if ('status' in found) return found.status;
 
     const requested = Math.trunc(flags) || OPEN.read;
+    // #68: distinct retry identity; never issue a regular open for ls.
+    if (requested === 65537) {
+      const key = `ls:${found.path}`;
+      const result = this._join(key, () => {
+        const controller = new AbortController();
+        this._listings.set(key, controller);
+        return this._takeHandle(found.path, requested, controller.signal);
+      });
+      if (result !== STATUS.pending) this._listings.delete(key);
+      const open = this._fds.get(result);
+      if (open && !this._vfs?.listingCurrent(open.handle)) {
+        this._vfs?.close(open.handle);
+        this._fds.delete(result);
+        return STATUS.invalid;
+      }
+      return result;
+    }
     // Private selector metadata descriptors: stat and bounded directory respectively.
     if (requested === 16385 || requested === 32769)
       return this._join(`picker:${requested}:${found.path}`, () => this._takeHandle(found.path, requested));
@@ -737,20 +756,21 @@ export class Host {
   /**
    * Open a copied path through the filesystem and give the result a kernel fd.
    *
+   * @param {AbortSignal} [signal] cancelled listing invocation
    * @param {string} path the path, already out of the kernel's memory
    * @param {number} flags bits from {@link OPEN}
    * @returns {number | Promise<number>} an fd, a negative {@link STATUS}, or the
    *   fd arriving once a provider that cannot answer at once has answered
    * @throws {Error} when the machine has no filesystem
    */
-  _takeHandle(path, flags) {
-    const handle = this._requireVfs('open').open(path, flags);
+  _takeHandle(path, flags, signal = undefined) {
+    const handle = this._requireVfs('open').open(path, flags, signal);
     if (typeof handle === 'number') return handle >= 0 ? this._addFd(handle, flags, path) : handle;
 
     return handle.then((settled) => {
       if (settled < 0) return settled;
       // A handle that arrives after the halt has no machine to belong to.
-      if (this._halted) {
+      if (this._halted || signal?.aborted) {
         this._vfs?.close(settled);
         return STATUS.badHandle;
       }
@@ -1288,8 +1308,24 @@ export class Host {
     return cancelled;
   }
 
+  /** Drop only listing retries; generic device opens retain their continuation. */
+  cancelListings() {
+    const pending = this._listings.size > 0;
+    for (const [key, controller] of this._listings) {
+      controller.abort();
+      this._inFlight.delete(key);
+    }
+    this._listings.clear();
+    for (const [fd, open] of this._fds) if (open.flags === 65537) {
+      this._vfs?.close(open.handle);
+      this._fds.delete(fd);
+    }
+    return pending;
+  }
+
   /** CLOSE every file this machine opened: a halted machine holds nothing open. */
   closeFiles() {
+    this.cancelListings();
     this.resetToasts();
     this.resetClipboard();
     this._graphics.reset();

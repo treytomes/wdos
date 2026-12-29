@@ -1,4 +1,5 @@
 // Scoped Node disk bridge shared by compiled CLI and editor hosts.
+import { listingPages } from '../fs/listing.js';
 import fs from 'node:fs/promises';
 import { resolve, relative, sep, isAbsolute, parse } from 'node:path';
 import { HostProvider } from '../fs/providers/host.js';
@@ -164,6 +165,13 @@ export function diskBridge(root, { writable = false } = {}) {
     async stat(/** @type {string} */ name) {
       const value = await fs.stat(await checked(name));
       return { kind: value.isDirectory() ? 'dir' : value.isFile() ? 'file' : 'other', size: value.size, readonly: !writable, identity: `${value.dev}:${value.ino}:${value.ctimeMs}` };
+    },
+    async *listPages(/** @type {string} */ name) {
+      const decoder = new TextDecoder('utf8', { fatal: true, ignoreBOM: true });
+      const entries = await fs.readdir(await checked(name), { withFileTypes: true, encoding: 'buffer' });
+      const rows = entries.filter(entry => !entry.isSymbolicLink()).map(entry =>
+        (entry.isDirectory() ? 'd' : entry.isFile() ? 'f' : 'x') + decoder.decode(entry.name));
+      yield* listingPages(rows);
     },
     async pickerList(/** @type {string} */ name) {
         const entries = [];

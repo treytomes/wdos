@@ -1110,3 +1110,20 @@ test('disposed preview panels release manager owners only after preparation and 
     assert.equal(manager.store.admission.snapshot().active, 0);
   } finally { await manager.close(); await fs.rm(root, { recursive: true, force: true }); }
 });
+
+test('ls metadata: cache ancestors and visible source remain separate from payloads', async () => {
+  const root = await temporaryDirectory('wdos-cache-ls-'), source = join(root, 'source');
+  await fs.mkdir(source);
+  await fs.writeFile(join(source, 'small'), 'text');
+  const manager = new PreviewCacheManager(join(root, 'storage'));
+  const owner = {};
+  try {
+    await manager.start(owner, {sourceRoot: source, configuration: {directory: 'cache'}, trusted: true, mode: 'development'}, 1);
+    const client = new PreviewCacheClient({directory: 'cache', request: message => manager.request(owner, 1, message)});
+    const home = cacheHomeProvider(HostProvider, STATUS, OPEN, SEEK, client, diskBridge(source));
+    assert.deepEqual(await home.listing('/'), ['dcache', 'fsmall']);
+    assert.deepEqual(await home.listing('/cache'), []);
+    assert.equal(await home.listing('/small'), STATUS.notDirectory);
+    assert.equal(manager.store.admission.snapshot().active, 0);
+  } finally { await manager.close(); await fs.rm(root, {recursive:true, force:true}); }
+});
