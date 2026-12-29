@@ -405,8 +405,17 @@ export function createReplWorkerKernel(options) {
    */
   const settle = (host) => {
     if (waiting === null || host.halted) return false;
-    const answer = attempt(host, waiting);
-    if (answer === PENDING) return false;
+    let answer = attempt(host, waiting);
+    if (answer === PENDING) {
+      // Host+C can arrive after the worker posts a read but before we receive
+      // it. A sleeping worker cannot poll the flag until we answer. Leave the
+      // flag for its normal interrupt handler, just as for an existing wait.
+      if (options.transport || waiting.number !== SYSCALL.control ||
+          (waiting.args[1] !== CONSOLE_CONTROL.readEvent && waiting.args[1] !== CONSOLE_CONTROL.readInputEvent) ||
+          Atomics.load(control, 2) === 0 || host.fdDeviceIdentity(waiting.args[0] ?? -1) !== 'terminal' ||
+          !host.cancelConsoleEventRead()) return false;
+      answer = STATUS.busy;
+    }
     const identity = waiting.number === SYSCALL.open && answer >= 0 ? host.fdDeviceIdentity(answer) : null;
     Atomics.store(control, 3, identity === 'terminal' ? 1 : identity === 'audio' ? 2 : 0);
     waiting = null;

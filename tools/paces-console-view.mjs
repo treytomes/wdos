@@ -12,8 +12,37 @@ import { compiledKernel, typeLines } from './cog-transcripts.mjs';
 import { APP_CONFIG } from './app-config.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
 
-/** @param {boolean} compiled @param {Record<string, string>} [files] */
-function prompt(compiled, files = {}) {
+import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
+import { spawnNodeWorker } from './repl-worker-node.mjs';
+import { SYSCALL } from '../src/os/abi.js';
+import { CONSOLE_CONTROL } from '../src/fs/control.js';
+
+/** Hold one matching worker message; never synthesize a read or its result.
+ * @param {(message: any) => boolean} matches */
+function holdFirst(matches) {
+  /** @type {null | (() => void)} */
+  let deliver = null;
+  let matched = false;
+  return {
+    /** @param {(message: any) => void} handler */
+    wrap: handler => (/** @type {any} */ message) => {
+      if (matched || !matches(message)) return handler(message);
+      matched = true;
+      deliver = () => handler(message);
+    },
+    ready: () => deliver !== null,
+    release() {
+      if (!deliver) throw new Error('no held message');
+      const send = deliver;
+      deliver = null;
+      send();
+    },
+  };
+}
+
+/** @param {boolean} compiled @param {Record<string, string>} [files]
+ * @param {ReturnType<typeof holdFirst>} [gate] */
+function prompt(compiled, files = {}, gate) {
   const keyboard = makeKeyboard();
   const text = new TextDisplay({ atlas: ATLAS, window: keyboard.window });
   text.layout(pageOf(640, 120));
@@ -29,7 +58,16 @@ function prompt(compiled, files = {}) {
   });
   /** @type {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} */
   const ports = [];
-  const kernel = compiled ? compiledKernel(true, ports) : createCogKernel({
+  const kernel = gate ? createReplWorkerKernel({
+    runtime: new Uint8Array(readFileSync(new URL('../assets/wasm/wdos-runtime.wasm', import.meta.url))),
+    compiler: new Uint8Array(readFileSync(new URL('../assets/wasm/wdos-compiler.wasm', import.meta.url))),
+    config: APP_CONFIG, interactive: false,
+    spawn() {
+      const port = spawnNodeWorker();
+      ports.push(port);
+      return { ...port, listen: handler => port.listen(gate.wrap(handler)) };
+    },
+  }) : compiled ? compiledKernel(true, ports) : createCogKernel({
     config: APP_CONFIG,
     readLib: path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'),
   });
@@ -206,6 +244,31 @@ for (const compiled of [false, true]) {
       assert.equal(p.machine.interrupt(), true);
       await p.until(() => p.text.inputActive && p.text.consoleInput.selection === 0);
       assert.ok(!p.rows().some(row => /--More--/u.test(row)));
+      await p.type('(echo "INTERRUPT_OK")');
+      await p.until(() => p.text.inputActive && p.rows().includes('INTERRUPT_OK'));
+    } finally { p.close(); }
+  });
+}
+for (const early of [true, false]) {
+  await check(`compiled pager single interrupt ${early ? 'before' : 'after'} event-read delivery`, async () => {
+    const gate = holdFirst(m => m.type === 'call' && m.number === SYSCALL.control &&
+      m.args[1] === CONSOLE_CONTROL.readInputEvent && p.rows().at(-1)?.startsWith('--More--') === true);
+    const p = prompt(true, {}, gate);
+    try {
+      await p.until(() => p.text.inputActive);
+      await p.type('(more (view "/home/rows.txt"))');
+      await p.until(gate.ready);
+      const input = p.text.consoleInput;
+      assert.equal(input.pending, null);
+      if (!early) {
+        gate.release();
+        await p.until(() => input.pending?.kind === 'general');
+      }
+      assert.equal(p.machine.interrupt(), true);
+      if (early) gate.release();
+      await p.until(() => p.text.inputActive && input.selection === 0);
+      assert.equal(input.pending, null);
+      assert.ok(!p.rows().some(row => row.includes('--More--')));
       await p.type('(echo "INTERRUPT_OK")');
       await p.until(() => p.text.inputActive && p.rows().includes('INTERRUPT_OK'));
     } finally { p.close(); }
