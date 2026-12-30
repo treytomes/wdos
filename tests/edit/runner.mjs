@@ -265,7 +265,12 @@ if (!['model','files','editing','search','workspace','scale','syntax-scale'].inc
       await p.until(()=>p.text.inputActive); writeFixture(p,name,bytes);
       await p.type('(edit "words.lisp")',false);
       await p.until(()=>owner.text.context?.text===source && rgb(13)===cyan && rgb(19)===yellow);
-      p.press('ArrowRight',{ctrlKey:true});await p.until(()=>at(1));
+      p.press('ArrowRight',{ctrlKey:true});
+      // The input context can move before the console batch paints the new caret.
+      await p.until(()=>{
+        const {bg}=p.text.getCellColor(1,1);
+        return at(1)&&rgb(1)==='0,0,0'&&bg.r===170&&bg.g===170&&bg.b===170;
+      });
       assert.equal(rgb(0),yellow);assert.equal(rgb(18),cyan);
       p.press('ArrowRight',{ctrlKey:true,shiftKey:true});await p.until(()=>at(1,14)&&p.text.getCellColor(3,1).bg.r===170);
       p.press('ArrowLeft',{ctrlKey:true});await p.until(()=>at(1));
