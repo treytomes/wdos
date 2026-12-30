@@ -31,7 +31,7 @@ await check('utility inventory and page/offline/site/editor packaging include al
   assert.ok(readFileSync(new URL('../src-vscode-ext/scripts/bundle.js', import.meta.url), 'utf8').includes("'usr/util'"));
   assert.ok(readFileSync(new URL('../src-vscode-ext/src/runtime.mjs', import.meta.url), 'utf8').includes('COG_UTILITIES: utilities'));
   const systemBoot = readFileSync(new URL('../src/cog/programs.js', import.meta.url), 'utf8');
-  assert.ok(!systemBoot.includes('/usr/util/bfxr'), 'utility must not auto-launch at system boot');
+  assert.ok(systemBoot.includes('(define (bfxr) (run-file "/usr/util/bfxr"))'));
 });
 await check('headless CLI can test the packaged model without a game/common home mount', () => {
   const result = spawnSync(process.execPath, ['bin/wdos.mjs', '--timeout', '120000', 'tests/bfxr/test.lisp'],
@@ -68,20 +68,20 @@ for (const compiled of [false, true]) {
     assert.doesNotMatch(text, /error:|FAIL/u);
     assert.equal(backendCalls, 0);
   });
-  await check(`${vm} boot/quiet load create no bfxr launcher or game helper overrides`, async () => {
+  await check(`${vm} boot installs lazy bfxr; quiet load preserves launcher and game helpers`, async () => {
     const text = await typeLines([
-      '(guard (e (#t #t)) bfxr #f)',
+      '(define saved-bfxr bfxr)', '(and (procedure? bfxr) (guard (e (#t #t)) bfxr-run! #f))',
       '(define (game-clamp value low high) 42)',
       '(define saved-game-clamp game-clamp)',
       `(load "${path}/init.lisp")`,
-      '(and (procedure? bfxr-run!) (eq? saved-game-clamp game-clamp) (not (ui-current-application)) (guard (e (#t #t)) bfxr #f))',
+      '(and (procedure? bfxr-run!) (eq? saved-game-clamp game-clamp) (not (ui-current-application)) (eq? bfxr saved-bfxr))',
       `(guard (e (#t #t)) (call-with-output-file "${path}/init.lisp" (lambda (port) (display "wrong" port))) #f)`,
     ], { compiled, boot: true, lib: true });
     assert.doesNotMatch(text, /error:|Bfxr closed/u);
     assert.ok(text.endsWith('#t\n> '), text);
     assert.equal(text.match(/#t\n/gu)?.length, 3);
   });
-  await check(`${vm} home-only launcher survives repeated run-file calls from another directory`, async () => {
+  await check(`${vm} home launcher survives repeated run-file calls from another directory`, async () => {
     const text = await typeLines([
       `(load "${path}/init.lisp")`, '(load "/home/launcher.lisp")',
       '(define original-launcher bfxr)',

@@ -82,3 +82,16 @@ Requires console-ui. Paint one-cell vertical/right and horizontal/bottom scrollb
                 ((= i thumb) 219) (else 176))
               (vector-ref theme (if (= max-offset 0) 6 0)) (vector-ref theme 2))))))
       '(#t #f))))
+
+;; A suffix ! or ? is not a new stop; a hyphen only joins two constituents.
+(define (%ui-word-target editor at right?)
+  (define (core? i)
+    (and (>= i 0) (let ((c (%ui-editor-char editor i)))
+      (or (char-alphabetic? c) (char-numeric? c) (char=? c #\_)))))
+  (define (start? i)
+    (and (core? i) (not (core? (- i 1)))
+      (not (and (> i 1) (char=? (%ui-editor-char editor (- i 1)) #\-) (core? (- i 2))))))
+  (let ((limit (%ui-editor-length editor)) (step (if right? 1 -1)))
+    (let loop ((i (+ at step)))
+      (cond ((<= i 0) 0) ((>= i limit) limit)
+        ((start? i) i) (else (loop (+ i step)))))))

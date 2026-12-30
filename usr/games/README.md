@@ -13,11 +13,11 @@ In a current compiled wdos console:
 (run-file "/usr/util/bfxr")
 ```
 
-The lisp-wdos example home's `init.lisp` opts into lazy `(breakout)`, `(jezzball)`, `(nibbles)`,
-`(pong)` and `(tetris)` launchers, alongside the existing `(bfxr)`.
-`(pong 'easy)`/`'normal`/`'hard` and `(nibbles 2)` forward options to distinct
-packaged `*-run!` entries. Loading system definitions never replaces the home
-launchers. There is no automatic game loading or system `/bin` command.
+Standard WDOS boot provides `(breakout)`, `(jezzball)`, `(nibbles)`, `(pong)`,
+`(tetris)` and `(bfxr)` without loading the applications. Home initialization
+can override them. `(pong 'easy)`, `(pong 'normal)`, `(pong 'hard)` and
+`(nibbles 2)` pass options to the existing game entry points. No `/bin`
+commands are installed.
 
 Tetris and Pong now use one `console-ui` application loop for their start/pause/settings/
 game-over screens and existing board painter; its pure rules, scoring and fixed

@@ -3,8 +3,7 @@
 /** @typedef {{available:()=>boolean,state:()=>Promise<boolean>,set:(value:boolean)=>Promise<void>,
  * onChange?:(listener:()=>void)=>Promise<()=>void>}} NativeFullscreen */
 
-const ZOOM_KEY='wdos.view.zoom';
-const FULLSCREEN_KEY='wdos.view.fullscreen';
+import { ZOOM_KEY, FULLSCREEN_KEY, createSaver, restoreZoom, fullscreenSetting } from '../host/view-settings.js';
 
 /** Storage may be denied even when its getter exists. */
 function viewStorage() {
@@ -24,21 +23,15 @@ export function bindViewControls({page,document:doc,nativeFullscreen,storage=vie
   const root=doc.documentElement;
   const native=nativeFullscreen?.available() ? nativeFullscreen : null;
   const supported=!!native || (doc.fullscreenEnabled!==false && typeof root.requestFullscreen==='function' && typeof doc.exitFullscreen==='function');
-  let disposed=false,busy=false,revision=0,restoring=false,storageWarned=false,closing=false;
+  let disposed=false,busy=false,revision=0,restoring=false,closing=false;
   /** @type {boolean|null} */ let lastActual=null;
   /** @type {boolean|null} */ let savedFullscreen=null;
-  /** @param {string} key bounded app-owned preference */
-  const read=key=>{try{return storage?.getItem(key)??null;}catch{return null;}};
-  /** @param {string} key app-owned preference @param {string} value validated scalar */
-  const save=(key,value)=>{
-    if(disposed||closing)return;
-    try{storage?.setItem(key,value);}
-    catch{if(!storageWarned){storageWarned=true;notify('View settings could not be saved in this host');}}
-  };
-  const savedZoom=read(ZOOM_KEY);
-  if(savedZoom!==null && /^(?:[1-9]|1[0-6])$/u.test(savedZoom))page.setZoom(Number(savedZoom));
-  const full=read(FULLSCREEN_KEY);
-  if(full==='true'||full==='false')savedFullscreen=full==='true';
+  // Keep opaque storage results outside the generated return trampoline (#14).
+  /** @param {string} key */
+  const read = key => { try { return storage?.getItem(key) ?? null; } catch { return null; } };
+  const save = createSaver(storage, () => !disposed && !closing, notify);
+  restoreZoom(page, read(ZOOM_KEY));
+  savedFullscreen = fullscreenSetting(read(FULLSCREEN_KEY));
   /** @type {(()=>void)|null} */
   let unlisten=null;
   const showZoom=()=>{

@@ -160,12 +160,12 @@ yet, and the minimum version it needs there is not known.
 When wdos has started, the window shows something like this:
 
 ```
-wdos 0.1.4
+wdos 0.1.5
 home: treytomes.github.io, 1.2 MB of 10.0 GB used, persisted
 >
 ```
 
-- `wdos 0.1.4` is the banner: the app and the version it ships as.
+- `wdos 0.1.5` is the banner: the app and the version it ships as.
 - The `home:` line says where your files in `/home` are kept. *persisted*
   means the browser has agreed to keep them. `home: memory only` means the
   browser gave wdos no storage, so files in `/home` disappear when the page

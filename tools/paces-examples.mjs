@@ -479,6 +479,48 @@ function exampleDeadline(phase = 'transition') {
 }
 
 group('examples / guarded F G programs');
+for (const name of ['bfxr','breakout','jezzball','tetris','pong','nibbles']) {
+  await check(`compiled: lazy shortcut ${name} starts twice and restores input`, async () => {
+    const backend = new RecordingAudioBackend();
+    const p = examplesPrompt(true, backend);
+    try {
+      await p.settle();
+      await p.type('(cd "/tmp")');
+      const alternate = name === 'pong' ? "(pong 'easy)" : name === 'nibbles' ? '(nibbles 2)' : `(${name})`;
+      for (const command of [`(${name})`, alternate]) {
+        await p.type(command, false);
+        const menuGame = name === 'pong' || name === 'tetris';
+        const input = p.text.consoleInput;
+        // Re-entering general input queues a recovery event. Its batch tail is
+        // intentionally discarded, so do not inject Enter into that batch.
+        const readyFrame = () => p.machine.host.waitingForFrame && input.selection === 2 &&
+          input.recovery === null && input.general.length === 0;
+        if (menuGame) {
+          await until(p, () => readyFrame() && p.rows().some(row => row.includes('[Start]')), 'cold-start');
+          if (name === 'pong') assert.ok(p.rows().some(row =>
+            row.includes(command.includes('easy') ? 'Next match: easy' : 'Next match: normal')));
+        } else {
+          await until(p, () => input.selection === 2 && p.rows().some(row =>
+            name === 'bfxr' ? row.includes('BASE SOUNDS') : /quit|start|launch/iu.test(row)), 'cold-start');
+        }
+        if (name !== 'bfxr') {
+          p.keyboard.key('Enter'); p.keyboard.release('Enter');
+          if (menuGame) {
+            await until(p, () => readyFrame() && !p.rows().some(row => row.includes('[Start]')) &&
+              p.rows().some(row => row.includes(name === 'tetris' ? '[Pause P]' : 'Space:pause Q:quit')));
+          } else {
+            for (let i=0; i<5; i++) { p.machine.tick(); await new Promise(resolve => setTimeout(resolve,5)); }
+          }
+        }
+        p.keyboard.key('q'); p.keyboard.release('q');
+        await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+        assert.equal(p.replFailures, 0, p.rows().join('\n'));
+        assert.ok(p.rows().some(row => row.includes(name === 'bfxr' ? 'Bfxr closed.' : 'stopped.')), p.rows().join('\n'));
+        assert.equal(backend.voices.size, 0);
+      }
+    } finally { p.close(); }
+  });
+}
 await check('example deadlines distinguish cold entry from ordinary transitions', () => {
   assert.equal(exampleDeadline(), 10000);
   assert.equal(exampleDeadline('transition'), 10000);
@@ -673,14 +715,16 @@ for (const compiled of [false, true]) {
     const p = examplesPrompt(compiled);
     try {
       await p.settle();
-      await p.type('(guard (e (#t #t)) bfxr #f)');
+      await p.type('(define saved-bfxr bfxr)');
+      await p.type('(procedure? bfxr)');
+      assert.ok(p.rows().some(row => row.trim() === '#t'), p.rows().join('\n'));
       await p.type('(run-file "/usr/util/bfxr")', false);
       await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('BASE SOUNDS')), 'cold-start');
       p.keyboard.key('q'); p.keyboard.release('q');
       await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
       assert.ok(p.rows().some(row => row.includes('Bfxr closed.')), p.rows().join('\n'));
       assert.ok(!p.rows().some(row => row.includes('error:')), p.rows().join('\n'));
-      await p.type('(guard (e (#t #t)) bfxr #f)');
+      await p.type('(eq? saved-bfxr bfxr)');
       assert.ok(p.rows().some(row => row.trim() === '#t'), p.rows().join('\n'));
     } finally { p.close(); }
   });

@@ -57,7 +57,7 @@
         (+ (vector-ref editor 3) (max 0 (min (- w 1) (- x rx)))))))))
 (define (ui-text-editor-dispatch! editor event rectangle focused?)
   "(ui-text-editor-dispatch! editor event rectangle focused?)
-Requires console-ui. Handle normalized editing in the owner's loop: Shift+navigation selects, Ctrl+A selects all, Ctrl+Z/Y or Ctrl+Shift+Z undo/redo. Enter/Tab replace selection with LF/indent; Shift+Tab unindents lines. Arrows/Home/End/PageUp/PageDown and Ctrl+Home/End navigate. Primary press/drag selects with edge autoscroll; recovery cancels drag, not selection. Printable typing/deletion runs group for bounded undo. Use an editor view for captured drag and Tab indentation; Ctrl+Tab traverses focus. No reader, clipboard or native text integration here."
+Requires console-ui. Handle normalized editing in the owner's loop: Shift+navigation selects, Ctrl+A selects all, Ctrl+Z/Y or Ctrl+Shift+Z undo/redo. Enter/Tab replace selection with LF/indent; Shift+Tab unindents lines. Arrows/Home/End/PageUp/PageDown and Ctrl+Home/End navigate. Ctrl+Left/Right moves by word start, with Shift extending selection. Primary press/drag selects with edge autoscroll; recovery cancels drag, not selection. Printable typing/deletion runs group for bounded undo. Use an editor view for captured drag and Tab indentation; Ctrl+Tab traverses focus. No reader, clipboard or native text integration here."
   (let* ((kind (vector-ref event 0)) (key (vector-ref event 2)) (mods (vector-ref event 4))
     (n (%ui-editor-length editor)) (at (vector-ref editor 1)) (lines (vector-ref editor 15))
     (row (%ui-editor-row lines at)) (line (vector-ref lines row))
@@ -80,7 +80,7 @@ Requires console-ui. Handle normalized editing in the owner's loop: Shift+naviga
        (%ui-editor-follow! editor rectangle) #t)
       ((and usable? focused? (eq? kind 'key) (memq (vector-ref event 1) '(down repeat))
         (or (not (any (lambda (m) (memq m '(ctrl alt meta))) mods))
-          (and (memq 'ctrl mods) (not (any (lambda (m) (memq m '(alt meta))) mods)) (memq key '(home end))))
+          (and (memq 'ctrl mods) (not (any (lambda (m) (memq m '(alt meta))) mods)) (memq key '(left right home end))))
         (or (memq key '(left right up down home end page-up page-down backspace delete enter tab))
           (and (char? (vector-ref event 3)) (>= (char->integer (vector-ref event 3)) 32)
             (not (= (char->integer (vector-ref event 3)) 127)) (not (memq key '(tab escape))))))
@@ -95,8 +95,10 @@ Requires console-ui. Handle normalized editing in the owner's loop: Shift+naviga
             (vector-set! editor 4 column)))
          ((left right home end)
           (%ui-editor-move! editor (case key
-            ((left) (if (and selected? (not extend?)) (car range) (max 0 (- at 1))))
-            ((right) (if (and selected? (not extend?)) (cadr range) (min n (+ at 1))))
+            ((left) (if (memq 'ctrl mods) (%ui-word-target editor at #f)
+              (if (and selected? (not extend?)) (car range) (max 0 (- at 1)))))
+            ((right) (if (memq 'ctrl mods) (%ui-word-target editor at #t)
+              (if (and selected? (not extend?)) (cadr range) (min n (+ at 1)))))
             ((home) (if (memq 'ctrl mods) 0 (car line)))
             (else (if (memq 'ctrl mods) n (cadr line)))) extend?)
           (vector-set! editor 4 #f))
