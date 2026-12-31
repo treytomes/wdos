@@ -29,6 +29,25 @@ const RESERVED = new Set(['eval','arguments','await','break','case','catch','cla
 export function compileHost(source, options) { return compileHostArtifact(source, options).code; }
 
 /**
+ * Compile trusted, unregistered Lisp source to the same static ESM as
+ * compileHost plus a separate Source Map v3. sourceName and fileName are
+ * metadata only. The map embeds the entire source; callers own distribution.
+ * Keep the registered-target folding switch private to this module.
+ * @param {string} source
+ * @param {Parameters<typeof compileHostArtifact>[1]} options
+ * @returns {ReturnType<typeof compileHostArtifact>} code without a map URL and a fresh map
+ */
+export function compileHostWithMap(source, options) {
+  if (options.sourceName !== undefined && typeof options.sourceName !== "string") {
+    throw new TypeError("sourceName must be a string");
+  }
+  if (options.fileName !== undefined && typeof options.fileName !== "string") {
+    throw new TypeError("fileName must be a string");
+  }
+  return compileHostArtifact(source, options);
+}
+
+/**
  * Maps generated lines to their originating top-level datum, including macro
  * expansions. Source/emitter bodies are not evaluated as host JavaScript.
  * @param {string} source

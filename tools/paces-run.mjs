@@ -38,6 +38,7 @@ const MODULES = [
   'paces-ls-metadata.mjs',
   'paces-permissions.mjs',
   'paces-host-js.mjs',
+  'paces-host-map.mjs',
   'paces-console.mjs',
   'paces-console-ui.mjs',
   'paces-edit.mjs',
