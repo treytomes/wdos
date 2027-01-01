@@ -18,11 +18,17 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version-file: .nvmrc
+          node-version: '26.15.1'
           cache: npm
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Record trial runtime and revision
+        run: |
+          node -p "JSON.stringify({node:process.version,v8:process.versions.v8,os:process.platform,arch:process.arch})"
+          npm --version
+          uname -sr
+          git rev-parse HEAD HEAD^{tree}
       - run: npm ci
       - name: Full headless verification
         id: verify
