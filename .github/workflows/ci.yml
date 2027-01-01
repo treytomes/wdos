@@ -23,11 +23,11 @@ jobs:
       - name: Check out
         uses: actions/checkout@v7
 
-      # The version is .nvmrc's, the one place it is named.
+      # Use the same verification runtime as the SDD test job.
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version-file: .nvmrc
+          node-version-file: .github/verification/.nvmrc
           cache: npm
 
       - name: Install dependencies

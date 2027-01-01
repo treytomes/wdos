@@ -47,7 +47,7 @@ session, and the user manual in `docs/manual/`.
 
 ## Requirements
 
-- Node.js 24 or newer (for development tooling; `.nvmrc` names it)
+- Node.js 24 or newer (development and packaging default: `.nvmrc`; SDD and Pages verification: `.github/verification/.nvmrc`)
 
 ## Command-line scripts
 
