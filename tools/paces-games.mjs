@@ -41,7 +41,8 @@ await check('inventory and page/offline/site/CLI/transcript/example/editor packa
   assert.ok(readFileSync(new URL('../tools/build-site.mjs', import.meta.url), 'utf8').includes("cp(join(root, 'usr')"));
   assert.ok(readFileSync(new URL('../src-vscode-ext/scripts/bundle.js', import.meta.url), 'utf8').includes("'usr/games'"));
   assert.ok(readFileSync(new URL('../src-vscode-ext/src/runtime.mjs', import.meta.url), 'utf8').includes('COG_GAMES: games'));
-  assert.ok(!readFileSync(new URL('../src/cog/programs.js', import.meta.url), 'utf8').includes('/usr/games/'));
+  const boot = readFileSync(new URL('../src/cog/programs.js', import.meta.url), 'utf8');
+  for (const game of games) assert.ok(boot.includes(`(define (${game}`));
   assert.equal(shellFile('./docs/applications/eliza.app.json'), 'docs/applications/eliza.app.json',
     'shared application descriptors must hash the same root copies the site ships');
 });
@@ -72,10 +73,10 @@ for (const compiled of [false, true]) {
     assert.doesNotMatch(text, /error:|FAIL/u);
     assert.equal(backendCalls, 0);
   });
-  await check(`${vm} boot creates no launchers; quiet loads from another cwd need no home/common`, async () => {
+  await check(`${vm} boot installs lazy launchers; quiet loads from another cwd need no home/common`, async () => {
     let backendCalls = 0;
     const text = await typeLines([
-      ...games.map(name => `(guard (e (#t #t)) ${name} #f)`),
+      ...games.map(name => `(and (procedure? ${name}) (guard (e (#t #t)) ${name}-run! #f))`),
       '(cd "/tmp")',
       ...games.map(name => `(load "/usr/games/${name}")`),
       `(and ${games.map(name => `(procedure? ${name}-run!)`).join(' ')}

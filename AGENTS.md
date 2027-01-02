@@ -749,7 +749,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
   `src/cog/games.js` inventories Breakout, JezzBall, Nibbles, Pong, Tetris and
   shared `common/` support for page/Tauri, CLI, transcript/example and editor
   hosts. No system boot loading or `/bin` commands. Directory `run-file` calls
-  distinct `*-run!` entries; home-only convenience launchers are never replaced.
+  distinct `*-run!` entries; lazy system defaults precede home overrides (#93).
   Pong/Nibbles keep rest options (difficulty/player count); option wrappers use
   `require` plus `apply`, since `run-file` is path-only. Existing game loops and
   cleanup remain game-owned; Tetris now uses console-ui for its single loop and
@@ -764,9 +764,9 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
   `src/cog/utilities.js` inventories its code/help/private support files; page,
   CLI, editor and full host harnesses seed them as read-only data, never auto-load.
   Explicit `run-file` selects `init.lisp` and calls `bfxr-run!`, not `bfxr`.
-  lisp-wdos's home init owns the lazy `(bfxr)` launcher; loading/running the
+  Standard boot defines a lazy `(bfxr)` before home init (#93); loading/running the
   utility must preserve it and must not overwrite `game-*` helpers (private
-  names are `bfxr-support-*`). No `/bin` launcher or system-init hook was added.
+  names are `bfxr-support-*`). No `/bin` launcher or eager app load.
   `--module bfxr` covers both-VM models/authoring, quiet load, readonly paths and
   repeated home-launcher identity; `--module examples --check "packaged Bfxr"`
   covers compiled UI launch/quit. Full reference UI exceeds its existing replay
@@ -935,7 +935,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 ## Environment
 
-- **Node.js 24+** is required: `.nvmrc` names the version, which CI reads, and `package.json` sets the engine.
+- **Node.js 24+** is required: `package.json` sets the engine floor. Root `.nvmrc` selects the development, desktop and VS Code default; `.github/verification/.nvmrc` pins SDD and Pages full verification.
 - `python3 -m http.server 3001 --directory dist` is the recommended way to serve the site locally for browsing.
 - The pacing checks run headless in Node; they do not need a browser unless using `--browser`.
 - The project uses `type: "module"` and `module: "NodeNext"` in `tsconfig.json`.

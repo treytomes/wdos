@@ -869,17 +869,80 @@ test('actual separate Hosts generate and persist full-size PNGs through manager/
   }
 });
 
-test('review F-01: actual Host cancellation reaches pending broker validation before replacement', async () => {
+// Observe the actual broker promises without changing what the client receives.
+function cancellationProbe(send) {
+  function checkReply(value, needsAck) {
+    if (value?.result !== true || (needsAck && typeof value.ack !== 'string'))
+      throw new Error(needsAck ? 'invalid finish acknowledgement' : 'cancel refused');
+  }
+  const cancel = Promise.withResolvers(), finish = Promise.withResolvers();
+  const completed = Promise.all([cancel.promise, finish.promise]);
+  completed.catch(() => {}); // A refusal can precede the test's first wait.
+  let token, finishing = false;
+  return {
+    request(body) {
+      const reply = send(body);
+      if (body.action === 'cancel' && token === undefined && typeof body.token === 'string' && body.token) {
+        token = body.token;
+        cancel.resolve(reply.then(value => checkReply(value, false)));
+      } else if (body.action === 'finish' && token !== undefined && body.token === token && !finishing) {
+        finishing = true;
+        finish.resolve(reply.then(value => checkReply(value, true)));
+      }
+      return reply;
+    },
+    wait: ms => withinDeadline(completed, ms, 'cancellation finish timed out'),
+  };
+}
+
+async function withinDeadline(task, ms, message) {
+  let timer;
+  try {
+    return await Promise.race([task, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+test('review F-01: unrelated finishes cannot release a cancelled operation', async () => {
+  const receipt = Promise.withResolvers();
+  const probe = cancellationProbe(body => body.action === 'finish' && body.token === 'target'
+    ? receipt.promise : Promise.resolve({ result: true, ack: 'other' }));
+  await probe.request({ action: 'cancel', token: 'target' });
+  await probe.request({ action: 'finish', token: 'other' });
+  assert.equal(probe.request({ action: 'finish', token: 'target' }), receipt.promise);
+  await assert.rejects(probe.wait(25), /cancellation finish timed out/u);
+  const failure = new Error('broker refused finish');
+  receipt.reject(failure);
+  await assert.rejects(probe.wait(5000), error => error === failure);
+});
+
+test('review F-01: actual Host cancellation reaches pending broker validation before replacement', () => checkCancelledPublication(false));
+test('review F-01: stalled discard stays charged and delayed cleanup settles after release',
+  () => checkCancelledPublication(true));
+
+async function checkCancelledPublication(holdCleanup) {
   const root = await temporaryDirectory('wdos-cancel-publication-'), source = join(root, 'source');
   await fs.mkdir(source);
   const manager = new PreviewCacheManager(join(root, 'storage')), owner = {};
   await manager.start(owner, { sourceRoot: source, configuration: { directory: 'cache' },
     trusted: true, mode: 'development' }, 1);
-  const client = new PreviewCacheClient({ directory: 'cache', request: body => manager.request(owner, 1, body) });
+  const probe = cancellationProbe(body => manager.request(owner, 1, body));
+  const client = new PreviewCacheClient({ directory: 'cache', request: probe.request });
   const home = cacheHomeProvider(HostProvider, STATUS, OPEN, SEEK, client, diskBridge(source));
   const host = new Host({ memory: new Memory(), terminal: { print() {}, clear() {} }, vfs: createRoot({ home }) });
   host.bitmapFiles.policy = client.policy(); host.bitmapFiles.codec = client.codec();
-  const originalOpen = fs.open;
+  const originalOpen = fs.open, originalUnlink = fs.unlink;
+  const draining = Promise.withResolvers(), resume = Promise.withResolvers();
+  if (holdCleanup) {
+    fs.unlink = async (...args) => {
+      if (String(args[0]).includes('.stage-')) {
+        draining.resolve();
+        await resume.promise;
+      }
+      return originalUnlink(...args);
+    };
+  }
   let release, entered;
   const gate = new Promise(r => { release = r; }), waiting = new Promise(r => { entered = r; });
   // Pause the real broker's pre-replacement bounded validation read, not rename.
@@ -902,16 +965,23 @@ test('review F-01: actual Host cancellation reaches pending broker validation be
     await new Promise(r => setImmediate(r));
     assert.equal(manager.store.admission.snapshot().active, 1, 'pending validation stays charged');
     release();
-    for (let i = 0; i < 2000 && manager.store.admission.snapshot().active; i++)
-      await new Promise(r => setImmediate(r));
+    if (holdCleanup) {
+      // A genuinely blocked discard must not be mistaken for a successful cancel.
+      await withinDeadline(draining.promise, 5000, 'staging cleanup not reached');
+      await assert.rejects(probe.wait(25), /cancellation finish timed out/u);
+      assert.equal(manager.store.admission.snapshot().active, 1);
+      assert.equal(manager.status(owner, 1).commits, 0);
+      resume.resolve();
+    }
+    await probe.wait(5000);
     assert.equal(manager.status(owner, 1).commits, 0);
     assert.equal(manager.store.admission.snapshot().active, 0);
     await assert.rejects(manager.request(owner, 1, { action: 'stat', path: 'cache/cancel.png' }), { code: 'ENOENT' });
   } finally {
-    release(); fs.open = originalOpen; host.closeFiles();
+    resume.resolve(); release(); fs.unlink = originalUnlink; fs.open = originalOpen; host.closeFiles();
     await manager.close(); await fs.rm(root, { recursive: true, force: true });
   }
-});
+}
 
 test('review F-02: settled cleanup failure permits uncached restart and explicit retry drains old charge', async () => {
   const root = await temporaryDirectory('wdos-manager-cleanup-'), source = join(root, 'source');

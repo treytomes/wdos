@@ -72,6 +72,7 @@ const MODULES = [
   'paces-sfx.mjs',
   'paces-bfxr.mjs',
   'paces-games.mjs',
+  'paces-launchers.mjs',
   'paces-db.mjs',
   'paces-sql.mjs',
   'paces-proc.mjs',

@@ -72,6 +72,15 @@ await check('batch CLI imports console-ui and drives data without claiming nativ
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`${vm} editor word navigation and Lisp depth`, async () => {
+    const fixture = readFileSync(new URL('../tests/console-ui/words-depth.lisp', import.meta.url),'utf8');
+    const commands = ['(load "/home/words-depth.lisp")','(define result (run-tests/report))',
+      '(and (> (cadr result) 0) (= (car result) (cadr result)))'];
+    for (const n of [4094,4095]) for (const c of ['(',')']) commands.push(`(wd-boundary ${n} "#\\\\${c}")`);
+    commands.push(`(wd-long ${compiled ? 65536 : 2048})`);
+    const text = await typeLines(commands, {compiled,boot:true,lib:true,files:{'/home/words-depth.lisp':fixture}});
+    assert.doesNotMatch(text,/error:|FAIL/u); assert.ok(text.endsWith('#t\n> '.repeat(6)),text);
+  });
   await check(`${vm} editor linear scalar scans preserve Unicode indexes and undo/redo`, async () => {
     const text = await typeLines(['(load "/home/editor-scans.lisp")', '(define result (run-tests/report))',
       '(and (> (cadr result) 0) (= (car result) (cadr result)))'],

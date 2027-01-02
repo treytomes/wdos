@@ -554,6 +554,17 @@ lines; explicit limits and the workbench permit65536 scalars/4096 lines, includi
 Open, with visible overflow refusal and no truncation. Enter inserts LF and
 typing/deletion replace selected text. Arrows/Home/End/PageUp/PageDown navigate;
 Shift extends selection, Ctrl+A selects all and Ctrl+Home/End move document-wide.
+In a multiline editor, **Ctrl+Left/Right** jumps to the previous or next word
+start across whitespace, punctuation and line breaks. Hold Shift to select.
+Without Shift, movement starts at the active end and clears selection. Letters,
+digits and underscores form words; an internal hyphen joins them, so `set-prompt!`
+and `ready?` each have a single stop. Search keeps its own whole-word rules.
+
+With Lisp syntax enabled, matching parentheses share a color. Each deeper level
+cycles through yellow, light cyan, light magenta and light green. A stray closing
+parenthesis is light red. Parentheses inside strings, quoted symbols, comments
+or character literals do not count. Selection and caret colors take precedence.
+
 Tab/Shift+Tab indent/unindent; Ctrl+Tab/Ctrl+Shift+Tab traverse focus. Legacy
 `'field` views retain ordinary Tab traversal. Click/drag select with capture and
 edge autoscroll; wheel scrolls. Tabs use four-cell stops. Unsupported glyphs

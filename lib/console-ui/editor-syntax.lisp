@@ -1,7 +1,8 @@
 (require "editor-view.lisp")
 (require 'pretty)
 ;; Slot24 caches #(mutation rows dirty-first dirty-last).
-;; Row #(text incoming-state relative-spans outgoing-state).
+;; Lisp row #(text incoming-state relative-spans outgoing-state depth-in depth-out).
+;; Markdown keeps the original four fields; both lexical states stay unchanged.
 ;; State #(normal/string/quoted-symbol/comment/word escaped? long-word-kind).
 (define (%ui-syntax-normal) (vector 'normal #f #f))
 (define (%ui-syntax-delimiter? c)
@@ -16,6 +17,17 @@
     (padding (string-length prefix)) (cut (min (string-length text) (+ at 4096)))
     (work (string-append prefix (substring text at cut))) (spans (pretty-syntax work))
     (last (and (pair? spans) (car (reverse spans)))))
+    ;; Do not split a literal before its character, even if that character
+    ;; is a delimiter. Only rewind an independent token, not a string/comment.
+    (when (and last (< cut (string-length text)) (> (car last) padding)
+           (= (cadr last) (string-length work)) (eq? (caddr last) 'symbol)
+           (or (and (= (- (cadr last) (car last)) 1)
+                    (char=? (string-ref work (car last)) #\#) (char=? (string-ref text cut) #\\))
+               (and (= (- (cadr last) (car last)) 2)
+                    (string=? (substring work (car last) (cadr last)) "#\\"))))
+      (set! cut (+ at (- (car last) padding)))
+      (set! work (substring work 0 (car last))) (set! spans (pretty-syntax work))
+      (set! last (and (pair? spans) (car (reverse spans)))))
     ;; Keep a normal token whole when it fits the chunk. Overlong tokens use
     ;; explicit symbol/literal fallback, not unbounded numeric parsing.
     (when (and (< cut (string-length text)) last (= (cadr last) (string-length work))
@@ -47,14 +59,33 @@
                 ((and (eq? (vector-ref next 0) 'word) (eq? span last)) (vector-ref next 2))
                 (else (caddr span))))) spans))
         next))))
-(define (%ui-syntax-line text state)
-  (let loop ((at 0) (current state) (out '()))
-    (if (and (> at 0) (= at (string-length text))) (vector text state (reverse out) current)
-      (let* ((chunk (%ui-syntax-chunk text at current)) (count (vector-ref chunk 0)))
-        (for-each (lambda (span) (set! out (cons (list (+ at (car span)) (+ at (cadr span)) (caddr span)) out)))
-          (vector-ref chunk 1))
-        (if (= (+ at count) (string-length text)) (vector text state (reverse out) (vector-ref chunk 2))
-          (loop (+ at count) (vector-ref chunk 2) out))))))
+;; Lexical spans keep their public kind. Only structural parentheses get
+;; a private fourth field. Pass depth alongside the lexical checkpoint only
+;; during a scan, keeping the two-argument scanner and cached lexer ABI intact.
+(define (%ui-syntax-line text checkpoint)
+  (let* ((nested? (= (vector-length checkpoint) 2))
+         (state (if nested? (vector-ref checkpoint 0) checkpoint))
+         (initial (if nested? (vector-ref checkpoint 1) 0)) (depth initial))
+    (let loop ((at 0) (current state) (out '()))
+      (let* ((chunk (%ui-syntax-chunk text at current)) (count (vector-ref chunk 0))
+             (next (vector-ref chunk 2)) (chars #f))
+        (for-each (lambda (span)
+          (let* ((a (+ at (car span))) (b (+ at (cadr span))) (kind (caddr span))
+                 (c (and (eq? kind 'paren)
+                   (begin
+                     (unless chars (set! chars (list->vector (string->list (substring text at (+ at count))))))
+                     (vector-ref chars (car span))))))
+            (set! out (cons
+              (cond ((eqv? c #\() (let ((level depth)) (set! depth (+ depth 1)) (list a b kind level)))
+                    ((eqv? c #\)) (let ((level (- depth 1))) (set! depth (max 0 level)) (list a b kind level)))
+                    (else (list a b kind))) out)))) (vector-ref chunk 1))
+        (if (= (+ at count) (string-length text))
+          (vector text state (reverse out) next initial depth)
+          (loop (+ at count) next out))))))
+(define (%ui-paren-color level)
+  (if (< level 0) color:light-red
+    (case (modulo level 4) ((0) color:yellow) ((1) color:light-cyan)
+      ((2) color:light-magenta) (else color:light-green))))
 ;; The five closing-delimiter searches each advance monotonically. In particular,
 ;; a long run of unmatched '[' must not rescan the suffix for every opener.
 (define (%ui-editor-md-inline text)
@@ -119,14 +150,16 @@
           (do ((i (+ last 1) (+ i 1)) (j (+ (vector-ref change 2) 1) (+ j 1)))
             ((= i (vector-length lines))) (vector-set! rows i (vector-ref (vector-ref old 1) j))))
         (let parse ((i first) (state (if (= first 0)
-            (if (vector-ref editor 26) 'markdown (%ui-syntax-normal)) (vector-ref (vector-ref rows (- first 1)) 3))))
+            (if (vector-ref editor 26) 'markdown (%ui-syntax-normal)) (vector-ref (vector-ref rows (- first 1)) 3)))
+          (depth (if (or (= first 0) (vector-ref editor 26)) 0 (vector-ref (vector-ref rows (- first 1)) 5))))
           (when (< i (vector-length lines))
             (let ((cached (vector-ref rows i)))
-              (unless (and (> i last) cached (equal? state (vector-ref cached 1)))
+              (unless (and (> i last) cached (equal? state (vector-ref cached 1))
+                (or (vector-ref editor 26) (= depth (vector-ref cached 4))))
                 (let* ((line (vector-ref lines i))
                   (text (%ui-editor-range editor (car line) (min (%ui-editor-length editor) (+ (cadr line) 1))))
-                  (row (if (vector-ref editor 26) (%ui-editor-md-line text state) (%ui-syntax-line text state))))
-                  (vector-set! rows i row) (set! dirty-last i) (parse (+ i 1) (vector-ref row 3)))))))
+                  (row (if (vector-ref editor 26) (%ui-editor-md-line text state) (%ui-syntax-line text (if (= depth 0) state (vector state depth))))))
+                  (vector-set! rows i row) (set! dirty-last i) (parse (+ i 1) (vector-ref row 3) (if (vector-ref editor 26) 0 (vector-ref row 5))))))))
         (let ((cache (vector mutation rows first dirty-last))) (vector-set! editor 24 cache) cache)))))
 (define (ui-text-editor-syntax-damage before editor viewport)
   "(ui-text-editor-syntax-damage before editor viewport)
@@ -149,5 +182,6 @@ Requires console-ui. Cache source-preserving pretty-syntax row checkpoints and p
       (b (min (string-length content) (- (%ui-editor-column editor (car line) end) left))))
       (when (and (< start end) (< a b))
         (ui-write! clip (+ (vector-ref clip 0) a) y (substring content a b)
-          (%ui-syntax-color (caddr span) (vector-ref theme 0)) (vector-ref theme 2)))))
+          (if (pair? (cdddr span)) (%ui-paren-color (cadddr span))
+            (%ui-syntax-color (caddr span) (vector-ref theme 0))) (vector-ref theme 2)))))
     (vector-ref (vector-ref (vector-ref cache 1) index) 2)))

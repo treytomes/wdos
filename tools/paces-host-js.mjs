@@ -1,3 +1,6 @@
+import * as sleepPolicy from '../src/host/audio-sleep-policy.js';
+import * as viewPolicy from '../src/host/view-settings.js';
+import { bindViewControls } from '../src/os/view-controls.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
@@ -134,6 +137,41 @@ function checkPair(make) {
   }
 }
 
+import { validSleepSnapshot } from '../src/os/audio-sleep.js';
+
+/**
+ * @param {(value: unknown) => boolean} valid
+ * @returns {void}
+ */
+function checkSleepAdmission(valid) {
+  const statuses = ["initializing", "ready", "ack-timeout", "unavailable", "unsupported"];
+  const base = { generation: 1, sleeping: false, status: "ready" };
+  /** @type {Array<[string, unknown, boolean]>} */
+  const cases = [
+    ["zero awake", { generation: 0, sleeping: false, status: "ready" }, true],
+    ["max safe", { generation: Number.MAX_SAFE_INTEGER, sleeping: true, status: "ready" }, true],
+    ["positive sleeping", { generation: 1, sleeping: true, status: "unavailable" }, true],
+    ["negative", { generation: -1, sleeping: false, status: "ready" }, false],
+    ["unsafe", { generation: Number.MAX_SAFE_INTEGER + 1, sleeping: false, status: "ready" }, false],
+    ["fractional", { generation: 1.5, sleeping: false, status: "ready" }, false],
+    ["string generation", { generation: "1", sleeping: false, status: "ready" }, false],
+    ["NaN", { generation: NaN, sleeping: false, status: "ready" }, false],
+    ["sleeping zero", { generation: 0, sleeping: true, status: "ready" }, false],
+    ["wrong status", { ...base, status: "done" }, false],
+    ["nonboolean sleeping", { ...base, sleeping: "false" }, false],
+    ["null", null, false],
+    ["array", [{ generation: 1, sleeping: false, status: "ready" }], false],
+    ["missing field", { generation: 1, sleeping: true }, false],
+    ["extra field", { ...base, extra: 1 }, false],
+  ];
+  for (const status of statuses) {
+    cases.push([`status ${status}`, { ...base, status }, true]);
+  }
+  for (const [name, value, expected] of cases) {
+    assert.equal(valid(value), expected, name);
+  }
+}
+
 const temporary = await mkdtemp(join(tmpdir(), 'wdos-host-js-'));
 try {
 const runtimeURL = new URL('../src/host/runtime.js', import.meta.url).href;
@@ -148,13 +186,30 @@ export const hostUse = (fn,value) => fn(value);
 export const hostAsync = () => Promise.resolve(4);
 `;
 await writeFile(join(temporary,'runtime.mjs'),fixtureRuntime);
+/** Cache only immutable source for this test process. Each import stays fresh.
+ * @param {typeof compileHostModule} compile */
+function codecSources(compile) {
+  /** @type {Map<string,string>} */
+  const sources = new Map();
+  return (/** @type {'generic'|'hoisted'} */ variant) => {
+    if (variant !== 'generic' && variant !== 'hoisted') throw new TypeError('unknown codec variant');
+    const cached = sources.get(variant);
+    if (cached !== undefined) return cached;
+    const options = variant === 'generic' ? { optimize: false } : { hoistDataMethods: true };
+    const { code } = compile('console-batch', { ...options, runtime: './runtime.mjs' });
+    if (typeof code !== 'string') throw new TypeError('expected codec source');
+    sources.set(variant, code);
+    return code;
+  };
+}
+const sourceFor = codecSources(compileHostModule);
 /** Public codecs retain native controls/query inputs. */
 async function consoleBatchModules(){
   const modules=/** @type {[string,any][]} */([['original',originalConsoleBatch],['public',consoleBatch]]);
   for(const [name,api] of /** @type {[string,any][]} */([
     ['generated',generatedConsoleBatch],
-    ['generic',await generatedOutput(compileHostModule('console-batch',{optimize:false,runtime:'./runtime.mjs'}).code)],
-    ['hoisted',await generatedOutput(compileHostModule('console-batch',{hoistDataMethods:true,runtime:'./runtime.mjs'}).code)],
+    ['generic',await generatedOutput(sourceFor('generic'))],
+    ['hoisted',await generatedOutput(sourceFor('hoisted'))],
   ]))modules.push([name,{
     CONSOLE_BATCH_BYTES:api.CONSOLE_BATCH_BYTES,encodeConsoleBatch:api.encodeConsoleBatch,
     isConsoleMutation:(/** @type {any} */value)=>api.isConsoleMutation(value,CONSOLE_CONTROL,isConsoleQuery),
@@ -189,6 +244,127 @@ async function generatedOutput(output) {
   return /** @type {Record<string,any>} */(await import(pathToFileURL(path).href));
 }
 group('Lisp to host JavaScript');
+/** @typedef {{generation:number,sleeping:boolean,status:string}} SleepSnapshot */
+/** @param {unknown} value native payload @returns {value is SleepSnapshot} */
+function originalSleepSnapshot(value) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const v = /** @type {SleepSnapshot} */ (value);
+  return Object.keys(v).sort().join(',') === 'generation,sleeping,status'
+    && Number.isSafeInteger(v.generation) && v.generation >= 0
+    && typeof v.sleeping === 'boolean'
+    && ['initializing', 'ready', 'ack-timeout', 'unavailable', 'unsupported'].includes(v.status)
+    && (!v.sleeping || v.generation > 0);
+}
+
+/** @param {(value: unknown) => boolean} valid @param {number} [fault] */
+function snapshotTrace(valid, fault = 0) {
+  /** @type {string[]} */
+  const events = [];
+  const refusal = {};
+  /** @param {string} event */
+  const log = event => { if (events.push(event) === fault) throw refusal; };
+  const snapshot = new Proxy({ generation: 2, sleeping: true, status: 'ready' }, {
+    ownKeys(t) { log('keys'); return Reflect.ownKeys(t); },
+    getOwnPropertyDescriptor(t, key) {
+      log(`own:${String(key)}`);
+      return Reflect.getOwnPropertyDescriptor(t, key);
+    },
+    get(t, key, receiver) { log(`get:${String(key)}`); return Reflect.get(t, key, receiver); },
+  });
+  try { return { events, result: valid(snapshot) }; }
+  catch (error) {
+    if (error !== refusal) throw error;
+    return { events, result: 'refused' };
+  }
+}
+
+/** Compile independent variants, never replacing the committed default module.
+ * @param {string} name @param {Record<string,any>} shipped */
+async function policyVariants(name, shipped) {
+  const variants = [shipped];
+  for (const options of [{ optimize: false }, { fuseDataMethods: false }, { hoistDataMethods: true }]) {
+    const artifact = compileHostModule(name, { ...options, runtime: './runtime.mjs' });
+    variants.push(await generatedOutput(artifact.code));
+  }
+  return variants;
+}
+
+await check('sleep policy preserves access order, every refusal and ACK bounds across compiler modes', async () => {
+  const trace = snapshotTrace(originalSleepSnapshot);
+  assert.equal(trace.result, true);
+  assert.equal(trace.events.length, 10);
+  for (const api of await policyVariants('audio-sleep-policy', sleepPolicy)) {
+    checkSleepAdmission(api.validSleepSnapshot);
+    assert.deepEqual(snapshotTrace(api.validSleepSnapshot), trace);
+    for (let fault = 1; fault <= trace.events.length; fault++) {
+      const expected = snapshotTrace(originalSleepSnapshot, fault);
+      assert.equal(expected.result, 'refused');
+      assert.deepEqual(snapshotTrace(api.validSleepSnapshot, fault), expected);
+    }
+    for (const n of [-1, -0, 1, 2, 1.25, Number.MAX_SAFE_INTEGER, 2 ** 53, Infinity, NaN, '1', null, 1n, Symbol()]) {
+      assert.equal(api.validAckGeneration(n), Number.isSafeInteger(n) && Number(n) > 0);
+    }
+  }
+});
+
+await check('view policy preserves zoom bounds, save reentry and warning ownership across compiler modes', async () => {
+  for (const api of await policyVariants('view-settings', viewPolicy)) {
+    assert.equal(api.ZOOM_KEY, 'wdos.view.zoom');
+    assert.equal(api.FULLSCREEN_KEY, 'wdos.view.fullscreen');
+    for (const value of [null, '', '0', '01', '1', '9', '10', '16', '17', ' 2', '2\n']) {
+      /** @type {number[]} */ const calls = [];
+      api.restoreZoom({ setZoom(/** @type {number} */ n) { calls.push(n); } }, value);
+      assert.deepEqual(calls, value !== null && /^(?:[1-9]|1[0-6])$/u.test(value) ? [Number(value)] : []);
+    }
+    for (const v of [true, false, 'true', 'false', 'TRUE', '', null]) {
+      assert.equal(api.fullscreenSetting(v), v === 'true' ? true : v === 'false' ? false : null);
+    }
+    let enabled = false;
+    /** @type {string[]} */ const events = [];
+    const denied = {}, warning = 'View settings could not be saved in this host';
+    const storage = { setItem(/** @type {string} */ k, /** @type {string} */ v) {
+      events.push(this === storage ? `${k}:${v}` : 'wrong receiver'); throw denied;
+    } };
+    const save = api.createSaver(storage, () => enabled, (/** @type {string} */ message) => {
+      events.push(message);
+      if (events.length === 2) save('nested', '2');
+    });
+    save('disabled', '0');
+    assert.deepEqual(events, []);
+    enabled = true;
+    save('first', '1'); save('last', '3');
+    assert.deepEqual(events, ['first:1', warning, 'nested:2', 'last:3']);
+    const signal = {};
+    const other = api.createSaver(storage, () => true, () => { throw signal; });
+    assert.throws(() => other('throw', '4'), error => error === signal);
+    other('again', '5');
+    assert.deepEqual(events.slice(4), ['throw:4', 'again:5']);
+  }
+});
+
+  await check('view zoom preserves native storage read and coercion order without prototype probes', async () => {
+    /** @type {string[]} */
+    const events = [];
+    const zoom = new Proxy({ [Symbol.toPrimitive](/** @type {string} */ hint) { events.push(hint); return '3'; } }, {
+      getPrototypeOf() { events.push('prototype'); throw new Error('unexpected prototype inspection'); },
+    });
+    const storage = {
+      getItem(/** @type {string} */ key) {
+        events.push(key);
+        return key === 'wdos.view.zoom' ? /** @type {any} */ (zoom) : null;
+      },
+      setItem() { assert.fail('restore must not save'); },
+    };
+    const page = { zoom: 1, setZoom(/** @type {number} */ value) { events.push(`zoom:${value}`); } };
+    const doc = { documentElement: {}, getElementById: () => null, addEventListener() {}, removeEventListener() {} };
+    const control = bindViewControls({ page: /** @type {any} */ (page), document: /** @type {any} */ (doc), storage });
+    try {
+      await control.ready;
+      assert.deepEqual(events, ['wdos.view.zoom', 'string', 'number', 'zoom:3', 'wdos.view.fullscreen']);
+    } finally { control.dispose(); }
+  });
+
+  await check('sleep snapshot admission keeps the original host contract', () => checkSleepAdmission(validSleepSnapshot));
   await check('Lisp console batch retains Number mutation admission, query exclusions and public byte limit',async()=>{
     for(const [name,api] of await consoleBatchModules()){
       assert.equal(api.CONSOLE_BATCH_BYTES,3072);

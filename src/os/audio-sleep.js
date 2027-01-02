@@ -1,15 +1,10 @@
+import * as policy from '../host/audio-sleep-policy.js';
 import { invokeNative } from './native.js';
 
 /** @typedef {{generation:number,sleeping:boolean,status:string}} SleepSnapshot */
 /** @param {unknown} value native payload @returns {value is SleepSnapshot} */
 export function validSleepSnapshot(value) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const v = /** @type {SleepSnapshot} */ (value);
-  return Object.keys(v).sort().join(',') === 'generation,sleeping,status'
-    && Number.isSafeInteger(v.generation) && v.generation >= 0
-    && typeof v.sleeping === 'boolean'
-    && ['initializing', 'ready', 'ack-timeout', 'unavailable', 'unsupported'].includes(v.status)
-    && (!v.sleeping || v.generation > 0);
+  return policy.validSleepSnapshot(value);
 }
 
 /** Restricted transport, not a power action or arbitrary event/command bridge. */
@@ -24,7 +19,7 @@ export const nativeAudioSleep = {
   snapshot: () => invokeNative('audio_sleep_snapshot'),
   /** @param {number} generation */
   ack: generation => {
-    if (!Number.isSafeInteger(generation) || generation <= 0) {
+    if (!policy.validAckGeneration(generation)) {
       return Promise.reject(new Error('Invalid audio sleep acknowledgement generation'));
     }
     return invokeNative('audio_sleep_ack', { generation });

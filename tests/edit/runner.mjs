@@ -250,6 +250,39 @@ if (!['model','files','editing','search','workspace','scale','syntax-scale'].inc
       assert.ok(p.rows().includes('#t'), p.rows().join('\n'));
     } finally { p.close(); }
   });
+  await check('compiled EDIT word navigation and Lisp depth colors',async()=>{
+    const p=prompt(),owner=p.text.consoleInput, name='/home/words.lisp';
+    const source='(set-prompt! (foo?))', bytes=new TextEncoder().encode(source);
+    const rgb=x=>{const {r,g,b}=p.text.getCellColor(x,1).fg;return `${r},${g},${b}`;};
+    const yellow='255,255,85',cyan='85,255,255',magenta='255,85,255';
+    const at=(a,b=a)=>owner.text.context?.start===a && owner.text.context?.end===b;
+    const toggle=async()=>{
+      p.press('v',{altKey:true}); await p.until(()=>p.rows().some(row=>row.includes('Syntax colors')));
+      p.press('End'); p.press('ArrowUp'); p.press('Enter');
+      await p.until(()=>!p.rows().some(row=>row.includes('Syntax colors')));
+    };
+    try {
+      await p.until(()=>p.text.inputActive); writeFixture(p,name,bytes);
+      await p.type('(edit "words.lisp")',false);
+      await p.until(()=>owner.text.context?.text===source && rgb(13)===cyan && rgb(19)===yellow);
+      p.press('ArrowRight',{ctrlKey:true});
+      // The input context can move before the console batch paints the new caret.
+      await p.until(()=>{
+        const {bg}=p.text.getCellColor(1,1);
+        return at(1)&&rgb(1)==='0,0,0'&&bg.r===170&&bg.g===170&&bg.b===170;
+      });
+      assert.equal(rgb(0),yellow);assert.equal(rgb(18),cyan);
+      p.press('ArrowRight',{ctrlKey:true,shiftKey:true});await p.until(()=>at(1,14)&&p.text.getCellColor(3,1).bg.r===170);
+      p.press('ArrowLeft',{ctrlKey:true});await p.until(()=>at(1));
+      p.press('Home',{ctrlKey:true});await p.until(()=>at(0));
+      owner.text.commit('(',3);await p.until(()=>owner.text.context?.text==='('+source && rgb(14)===magenta);
+      p.press('z',{ctrlKey:true});await p.until(()=>owner.text.context?.text===source && rgb(13)===cyan);
+      await toggle();await p.until(()=>rgb(13)!==cyan && rgb(13)===rgb(19));
+      await toggle();await p.until(()=>rgb(13)===cyan && rgb(19)===yellow);
+      p.press('q',{ctrlKey:true});await p.until(()=>p.text.inputActive && owner.selection===0);
+      assert.equal(p.text.consoleScreenActive,false);assert.deepEqual(readFixture(p,name),bytes);
+    }finally{p.close();}
+  });
   await check('compiled EDIT cold named Markdown launch, selection, explicit save and reopen', async () => {
     const p=prompt(), owner=p.text.consoleInput, name='/home/README.md';
     const ready=()=>p.text.inputActive&&owner.selection===0;

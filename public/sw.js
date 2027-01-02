@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '528985c9a140';
+const VERSION = '5ebfc9bd1a92';
 const CACHE = `wdos-${VERSION}`;
 
 // What another app shares with the installed app (the manifest's
@@ -314,6 +314,10 @@ const PRECACHE = [
   './src/fs/console-batch.js',
   './src/host/console-batch.js',
   './src/host/console-batch.js.map',
+  './src/host/audio-sleep-policy.js',
+  './src/host/audio-sleep-policy.js.map',
+  './src/host/view-settings.js',
+  './src/host/view-settings.js.map',
   './src/host/jobs.js',
   './src/host/numeric.js',
   './src/host/runtime.js',

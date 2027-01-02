@@ -31,16 +31,9 @@ console for the UI.
 
 `load`/`require` of `/usr/util/bfxr/init.lisp` install definitions quietly.
 `run-file` selects the directory's `init.lisp` and invokes **`bfxr-run!`**.
-The utility does not define a global `bfxr` procedure, auto-start at boot, or add
-a `/bin` command. A home can opt into its own lazy launcher:
-
-```lisp
-;; In /home/init.lisp:
-(define (bfxr) (run-file "/usr/util/bfxr"))
-```
-
-The lisp-wdos home uses this form. Loading the utility never replaces it.
-Other homes stay unchanged. Private helpers use `bfxr-support-*` names rather
+Standard boot provides `(bfxr)` without loading the utility. A home can
+override the shortcut; loading the utility never replaces it. There is no
+`/bin` command. Private helpers use `bfxr-support-*` names rather
 than overwriting another application's `game-*` procedures.
 
 ## Mouse controls

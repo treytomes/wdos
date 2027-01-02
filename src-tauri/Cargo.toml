@@ -1,6 +1,6 @@
 [package]
 name = "wdos-desktop"
-version = "0.1.4"
+version = "0.1.5"
 description = "A Lisp-powered virtual operating environment with an interactive console and EDIT"
 license = "MIT"
 homepage = "https://github.com/treytomes/wdos"

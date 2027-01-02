@@ -52,17 +52,9 @@ and invokes `bfxr-run!`. The reference evaluator supports model/authoring tests,
 but the full UI is a compiled-console application because reference replay is
 bounded.
 
-Bfxr does not launch at system boot, install a `/bin` command, or define a global
-`bfxr` procedure for every home. You can give your own `/home/init.lisp` a lazy
-launcher:
-
-```lisp
-(define (bfxr) (run-file "/usr/util/bfxr"))
-```
-
-Defining it does not load or start the app. The utility uses the distinct
-`bfxr-run!` entry, so it never replaces your launcher. The lisp-wdos example home
-uses this form; homes that do not opt in are unchanged.
+The standard `(bfxr)` shortcut loads the packaged utility only when called.
+Your optional `/home/init.lisp` can redefine it. Loading the utility itself
+never replaces your launcher. There is no `/bin` command.
 
 ## Optional console games
 
@@ -79,30 +71,14 @@ Five games are bundled read-only, independently of your home and current directo
 Use the compiled console for interactive play. Shared support is under
 `/usr/games/common`, with sound cues under `/usr/sounds`. Loading a game's directory
 only installs definitions; `run-file` calls its distinct `name-run!` entry.
-No game is loaded at system boot, and no `/bin` commands or global convenience
-launchers are installed. The game loops, input and cleanup are game-owned;
-they do not use `console-ui`.
+Standard boot defines lazy `(breakout)`, `(jezzball)`, `(nibbles)`, `(pong)`
+and `(tetris)` shortcuts. They work from any directory without adding `/bin`
+commands or loading games at startup. Try `(pong 'hard)` or `(nibbles 2)`
+for a difficulty or player count. Explicit `run-file` remains path-only.
+A home initializer may override any shortcut. Remounting does not reinstall
+system defaults; a fresh boot defines them before home initialization.
 
-Pong accepts an optional difficulty; Nibbles accepts an optional player count:
-
-```lisp
-(load "/usr/games/pong")
-(pong-run! 'hard)
-(load "/usr/games/nibbles")
-(nibbles-run! 2)
-```
-
-`run-file` takes only a path. Optional home launchers can use `run-file` for
-defaults and `require` plus `apply` for options, without being replaced by the
-packaged entry:
-
-```lisp
-(define (pong . options)
-  (if (null? options) (run-file "/usr/games/pong")
-      (begin (require "/usr/games/pong/init.lisp") (apply pong-run! options))))
-```
-
-The lisp-wdos example home opts into all five lazy launchers. Pure Lisp tests
+Pure Lisp tests
 live in the wdos checkout's `tests/games/`; run `npm run paces -- --module games`.
 Reference testing covers models, not full interactive replay or physical devices.
 

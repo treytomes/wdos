@@ -121,6 +121,32 @@ const modules = [{
         'host-named-callback': 'hostNamedCallback', 'host-byte-buffer': 'hostByteBuffer',
         'host-range-error': 'hostRangeError', 'host-each': 'hostEach', 'host-array': 'hostArray' },
     },
+  }, {
+    name: 'audio-sleep-policy',
+    options: {
+      exports: { 'valid-sleep-snapshot': 'validSleepSnapshot', 'valid-ack-generation': 'validAckGeneration' },
+      hostArity: { 'valid-sleep-snapshot': 1, 'valid-ack-generation': 1 },
+      foreign: { 'host-text': 'hostText', 'host-get': 'hostGet', 'host-typeof': 'hostTypeof',
+        'host-equal?': 'hostEqual', 'host-null?': 'hostNull', 'host-array?': 'hostArrayIs',
+        'host-object-keys': 'hostObjectKeys', 'host-bind-data-method': 'hostBindDataMethod',
+        'host-safe-integer?': 'hostSafeInteger', 'host-integer': 'hostInteger',
+        'host-greater-equal?': 'hostGreaterEqual', 'host-greater?': 'hostGreater',
+        'host-array': 'hostArray', 'host-truth': 'hostTruth', 'host-less-equal?': 'hostLessEqual' },
+    },
+  }, {
+    name: 'view-settings',
+    options: {
+      exports: { 'zoom-key': 'ZOOM_KEY', 'fullscreen-key': 'FULLSCREEN_KEY',
+        'restore-zoom': 'restoreZoom', 'fullscreen-setting': 'fullscreenSetting',
+        'create-saver': 'createSaver' },
+      foreign: {
+        'host-text': 'hostText', 'host-integer': 'hostInteger', 'host-null?': 'hostNull', 'host-undefined?': 'hostUndefined',
+        'host-null-value': 'hostNullValue', 'host-undefined-value': 'hostUndefinedValue',
+        'host-truth': 'hostTruth', 'host-equal?': 'hostEqual', 'host-regexp': 'hostRegExp',
+        'host-number-value': 'hostNumberValue', 'host-bind-data-method': 'hostBindDataMethod',
+        'host-named-callback': 'hostNamedCallback', 'host-apply-data': 'hostApplyData', 'host-try-data': 'hostTryData',
+      },
+    },
   }];
 
 /** Read-only compilation of a registered module, with a generic comparison mode.
