@@ -826,6 +826,40 @@ test('shared manager binds chunked persistence to owner/generation/nonce without
   } finally { await manager.close(); await fs.rm(root, { recursive: true, force: true }); }
 });
 
+// #86: 2,000 immediate turns can expire while validation or index I/O is
+// still pending. Bound both calls and elapsed time for these full-size PNGs.
+async function settleFullSizePng(host, packet, now = () => performance.now(),
+  pause = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  const deadline = now() + 5000;
+  for (let polls = 1; polls <= 2000; polls++) {
+    if (now() >= deadline) throw new Error('full-size PNG deadline reached while pending');
+    const status = hostCall(host, packet);
+    if (now() >= deadline) throw new Error('full-size PNG deadline reached during call');
+    if (status !== STATUS.pending) return status;
+    if (polls < 2000) await pause(3);
+  }
+  throw new Error('full-size PNG exceeded 2000 calls');
+}
+
+test('full-size PNG waits preserve terminal results and reject stalls and late success', async () => {
+  const packet = hostPacket(208, 1, '/home/cache/terrain.png');
+  async function trial(reply, step = 3) {
+    let time = 0, calls = 0;
+    const host = { memory: new Memory(), syscall() { return reply(++calls, ms => { time += ms; }); } };
+    return settleFullSizePng(host, packet, () => time, ms => {
+      assert.equal(ms, 3);
+      time += step;
+    });
+  }
+  assert.equal(await trial(n => n === 21 ? packet.length : STATUS.pending), packet.length);
+  assert.equal(await trial(() => STATUS.invalid), STATUS.invalid);
+  await assert.rejects(trial((_n, advance) => { advance(5000); return packet.length; }), /deadline reached during call/);
+  await assert.rejects(trial(() => STATUS.pending), /deadline reached while pending/);
+  let last;
+  await assert.rejects(trial(n => { last = n; return STATUS.pending; }, 0), /exceeded 2000 calls/);
+  assert.equal(last, 2000);
+});
+
 test('actual separate Hosts generate and persist full-size PNGs through manager/client/private VFS', async () => {
   const root = await temporaryDirectory('wdos-integrated-cache-'), source = join(root, 'source');
   await fs.mkdir(source);
@@ -846,12 +880,12 @@ test('actual separate Hosts generate and persist full-size PNGs through manager/
       if (!run) {
         const id = host._graphics.bitmaps.add(plane);
         const packet = hostPacket(208, id, '/home/cache/terrain.png');
-        assert.equal(await settleCall(host, packet), packet.length);
+        assert.equal(await settleFullSizePng(host, packet), packet.length);
         assert.equal(manager.status(owner, 1).commits, 1);
         assert.equal(host.bitmapFiles.encodes, 1);
       } else {
         const packet = hostPacket(207, 1, '/home/cache/terrain.png');
-        assert.equal(await settleCall(host, packet), packet.length);
+        assert.equal(await settleFullSizePng(host, packet), packet.length);
         const id = new DataView(host.memory.readBytes(256, packet.length).buffer).getUint32(8, true);
         assert.deepEqual(host._graphics.bitmaps.get(id), plane);
         assert.equal(host.bitmapFiles.encodes, 0);
